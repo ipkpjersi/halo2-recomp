@@ -3755,10 +3755,10 @@ static float s_skill = 0.5f;
  * "the ability to pick multiple difficulty levels"): [server] bot_difficulty in a server's server.ini sets the skill
  * above: auto (the learned level from _challenge.txt, as before), easy 0.2, normal 0.5, heroic 0.75, legendary 1.0
  * (the hardest fair level), mythic 1.35 (past the fair caps: reaction down to 70 ms, faster turns, side-steps and
- * grenades), mixed (easy to legendary), or a list (heroic,legendary,mythic): each bot draws one of the listed levels
+ * grenades), mixed (easy to mythic), or a list (heroic,legendary,mythic): each bot draws one of the listed levels
  * at every match start. A fixed level leaves the learned one in _challenge.txt as it was. ---- */
 enum { H2_BOTDIFF_AUTO, H2_BOTDIFF_EASY, H2_BOTDIFF_NORMAL, H2_BOTDIFF_HEROIC, H2_BOTDIFF_LEGENDARY, H2_BOTDIFF_MYTHIC };
-#define H2_BOTDIFF_MIXED 0x1E   /* the levels as bits (1 << level): easy to legendary; 0 = auto */
+#define H2_BOTDIFF_MIXED 0x3E   /* the levels as bits (1 << level): easy to mythic; 0 = auto */
 #if BOT_PAD == 0
 volatile int g_h2_bot_difficulty;   /* the levels' bits */
 static const char *const s_diff_names[] = { "auto", "easy", "normal", "heroic", "legendary", "mythic" };
