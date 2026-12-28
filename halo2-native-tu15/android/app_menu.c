@@ -72,9 +72,13 @@ enum { S_RES, S_FPS, S_SHOWFPS, S_HIRES, S_FOV, S_CROSS, S_BLUR, S_CUT, S_BOT, S
        S_MOUSE, S_MSENS, S_MINV, S_DRAW, S_PROMPTS, S_SMOOTH, S_ANISO,
        S_SPEAKERS, S_REVERB, S_VMASTER, S_VMUSIC, S_VDIALOGUE, S_VEFFECTS, S_VAMBIENT, S_VIBRATION, S_CROUCH, S_ZOOM,
        S_FULL, S_KAI, S_CONSOLES, S_VSYNC, S_WIDE, S_AA, S_COOP,
-       S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO, S_ALL };
+       S_MIC, S_MICVOL, S_MICAUTO, S_MICNOISE, S_MICECHO, S_BOTDIFF, S_ALL };
 /* mic_*: the microphone (voice chat; the user, 2026-12-28): off until the player turns it on, 1 always on, 2 push to
  * talk (toolkit usb_xblc.c). */
+/* bot_difficulty (the Linux game's GAMEPLAY row, as the PC's Bot difficulty): how well the bots play, 0 auto (each
+ * bot's learned level), 1 easy, 2 normal, 3 heroic, 4 legendary, 5 mythic, 6 mixed (easy to mythic); h2_bot.c. The
+ * bots added with Y, and with H2_BOT_DIFFICULTY_FILE (the launcher) every program on this PC: the file is read again
+ * when the menu opens, so a level set elsewhere (a server's web page, the launcher) shows here. */
 /* systemlink_coop: System Link campaign co-op, on as in the Windows build (h2_coop.c); not a row anywhere */
 /* fullscreen, xlinkkai, syslink_consoles (the user, 2026-12-22: the Halo 2 Settings app, settings_app.py; the Linux
  * game only, not rows here): read once at the start (app_menu_saved, app_linux.c). */
@@ -155,6 +159,7 @@ static Setting s_set[S_ALL] = {
     { "mic_auto", 1, 0, 1, 1 },
     { "mic_noise", 2, 0, 3, 1 },
     { "mic_echo", 1, 0, 1, 1 },         /* Android only: the phone takes its own sound out */
+    { "bot_difficulty", 0, 0, 6, 1 },
 };
 #ifndef __ANDROID__
 int app_menu_value(const char *name);
@@ -178,6 +183,12 @@ extern volatile int g_h2_vibration_off;         /* overrides/xinput_device.c */
 #endif
 static volatile int s_open, s_paused;
 static volatile int s_hold;                     /* the first-start shader build holds the game (app_menu_hold) */
+/* h2_bot.c: the bots' difficulty (the levels as bits, 1 << level: easy 1 .. mythic 5; 0 auto) */
+extern volatile int g_h2_bot_difficulty;
+int h2_bot_difficulty_follow(int now);
+void h2_bot_difficulty_set(int mask);
+int h2_bot_difficulty_of_choice(int v);         /* the setting's value (0 auto .. 6 mixed) as the levels' bits */
+int h2_bot_difficulty_choice(int mask);         /* ...and back */
 
 /* The Bot row is for testing (the user, 2026-12-14): in the menu only when env.txt has H2_BOT (any value) or
  * H2_TEST_MENU=1. Otherwise the bot stays off, also when an earlier test build saved bot=1. */
@@ -335,6 +346,15 @@ static void apply(int id, int boot)
                      s_set[S_MICECHO].value);
         break;
     case S_PROMPTS: g_h2_button_prompts = v; break;     /* the next icon drawn is in the new style (h2_buttons.c) */
+    case S_BOTDIFF:
+        if (boot) {     /* the saved level, then the shared file's when there is one (the latest, whoever set it) */
+            g_h2_bot_difficulty = h2_bot_difficulty_of_choice(v);
+            h2_bot_difficulty_follow(1);
+            s_set[S_BOTDIFF].value = h2_bot_difficulty_choice(g_h2_bot_difficulty);
+        } else {
+            h2_bot_difficulty_set(h2_bot_difficulty_of_choice(v));
+        }
+        break;
 #ifndef __ANDROID__
     case S_MOUSE: case S_MSENS: case S_MINV:
         linux_mouse_apply(s_set[S_MOUSE].value, s_set[S_MSENS].value, s_set[S_MINV].value);
@@ -673,6 +693,8 @@ void app_menu_shown(int on)
 {
     if (on && !s_open) {
         s_open = 1;
+        h2_bot_difficulty_follow(1);            /* the bots' level as it is now (a server's web page, the launcher) */
+        s_set[S_BOTDIFF].value = h2_bot_difficulty_choice(g_h2_bot_difficulty);
         if (game_may_pause()) {
             s_paused = 1;
             if (!s_hold) xbox_time_pause_begin();
