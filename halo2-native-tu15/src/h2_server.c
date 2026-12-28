@@ -303,6 +303,8 @@ static void trim(char *s)
  * change single keys, which keeps these comments. A file from before: its values, the playlist and any key or
  * section this list does not know are kept as they were. */
 #define SRV_INI_MARK "; Halo 2 Recomp dedicated server settings"
+extern volatile int g_h2_bot_difficulty;   /* h2_bot.c: [server] bot_difficulty (the levels' bits; 0 = auto) */
+int h2_bot_difficulty_parse(const char *v);
 typedef struct { const char *sec, *key, *def, *help; } SrvIniKey;
 static const SrvIniKey s_ini_keys[] = {
     { "server", "enabled", "1", "1: this install is a dedicated server. Leave it at 1." },
@@ -314,6 +316,11 @@ static const SrvIniKey s_ini_keys[] = {
     { "server", "host", "spectator", "The server's own player: spectator (never spawns) or bot." },
     { "server", "bots", "0", "Bot players on this machine, 0-4 (with 4 the server's own player is a bot too)." },
     { "server", "bot_limit", "16", "No more bots join once the lobby has this many players (2-16)." },
+    { "server", "bot_difficulty", "auto", "The bots' skill: auto (each PC's level goes up while humans out-score the bots\n"
+                                          "; and down slowly while the bots win), easy, normal, heroic, legendary, mythic\n"
+                                          "; (past what a person can do: faster reactions and turns), mixed (easy to\n"
+                                          "; legendary), or a list such as heroic,legendary,mythic: each bot draws one of\n"
+                                          "; the listed levels at every match start." },
     { "server", "shuffle", "0", "1: play the playlist in a random order." },
     { "server", "vote", "15", "After a match the players vote between three maps of the playlist for this many seconds\n"
                               "; (5-60). 0: no vote, the playlist goes on by itself. Players need 1.2.7 or later to vote." },
@@ -482,6 +489,11 @@ static void load_config(void)
     s_bot_limit = GetPrivateProfileIntA("server", "bot_limit", 16, s_ini);
     if (s_bot_limit < 2) s_bot_limit = 2;
     if (s_bot_limit > 16) s_bot_limit = 16;
+    {   /* [server] bot_difficulty: h2_bot.c picks each bot's level from it at every match start */
+        char v[64];
+        GetPrivateProfileStringA("server", "bot_difficulty", "auto", v, sizeof v, s_ini);
+        g_h2_bot_difficulty = h2_bot_difficulty_parse(v);
+    }
     if (s_min_players < 1) s_min_players = 1;
     if (s_countdown < 3) s_countdown = 3;
     EnterCriticalSection(&s_list_cs);
