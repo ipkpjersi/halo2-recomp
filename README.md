@@ -489,6 +489,9 @@ playlist. Players join it from **System Link** like any game, including xemu, Xb
   too). Joined players start on red and a host evens out only its own bots, so `join_team=blue` (or
   `red`) puts the joining server's players on that team in team games: a host with `bots=3` and
   `host=spectator`, a joining server with four bots and `join_team=blue`, and one person make 4v4.
+  Started together, the joining server can reach the game list before the host's lobby is open, and A
+  on an empty list is Create New Game: give both `H2_HOST_LOBBY_FILE` (the same file path) and the
+  host writes `starting`, then `open`, in it, while the joining server waits for `open`.
 - **Map vote** (from 1.2.7): after a match the players choose the next map from three cards. `vote` is the
   seconds to vote (0 turns it off) and `vote_from` what is offered; both are on the web page too.
 - A web page (`[web]` `port`, default 8080) shows the lobby and players, edits the playlist,
