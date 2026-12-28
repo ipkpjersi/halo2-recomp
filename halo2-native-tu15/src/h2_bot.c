@@ -3756,7 +3756,10 @@ static float s_skill = 0.5f;
  * above: auto (the learned level from _challenge.txt, as before), easy 0.2, normal 0.5, heroic 0.75, legendary 1.0
  * (the hardest fair level), mythic 1.35 (past the fair caps: reaction down to 70 ms, faster turns, side-steps and
  * grenades), mixed (easy to mythic), or a list (heroic,legendary,mythic): each bot draws one of the listed levels
- * at every match start. A fixed level leaves the learned one in _challenge.txt as it was. ---- */
+ * at every match start, and again at once when the setting changes during a match. A fixed level leaves the learned
+ * one in _challenge.txt as it was. The game's own bots take it from the Bot difficulty setting (its menu, F1), and a
+ * server's console and web page change it too. H2_BOT_DIFFICULTY_FILE shares it between the programs on one PC
+ * (h2_bot_difficulty_follow below). ---- */
 enum { H2_BOTDIFF_AUTO, H2_BOTDIFF_EASY, H2_BOTDIFF_NORMAL, H2_BOTDIFF_HEROIC, H2_BOTDIFF_LEGENDARY, H2_BOTDIFF_MYTHIC };
 #define H2_BOTDIFF_MIXED 0x3E   /* the levels as bits (1 << level): easy to mythic; 0 = auto */
 #if BOT_PAD == 0
@@ -3783,17 +3786,108 @@ const char *h2_bot_difficulty_name(int d)
 {
     return d >= 0 && d < (int)(sizeof s_diff_names / sizeof s_diff_names[0]) ? s_diff_names[d] : "auto";
 }
+/* the levels' bits in bot_difficulty's words: "auto", one level, "mixed" (all five) or a list ("heroic,legendary") */
+void h2_bot_difficulty_text(int mask, char *out, size_t n)
+{
+    int i;
+    size_t at = 0;
+    if (!n) return;
+    out[0] = 0;
+    mask &= H2_BOTDIFF_MIXED;
+    if (!mask) { snprintf(out, n, "auto"); return; }
+    if (mask == H2_BOTDIFF_MIXED) { snprintf(out, n, "mixed"); return; }
+    for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++)
+        if ((mask & (1 << i)) && at < n) {
+            int w = snprintf(out + at, n - at, "%s%s", at ? "," : "", s_diff_names[i]);
+            if (w < 0) break;
+            at += (size_t)w;
+        }
+}
+/* the menus' Bot difficulty choice (0 auto, 1 easy .. 5 mythic, 6 mixed) as the levels' bits, and back: a list of
+ * some levels (a server.ini's) has Mixed's place */
+int h2_bot_difficulty_of_choice(int v) { return v <= 0 ? 0 : v >= 6 ? H2_BOTDIFF_MIXED : 1 << v; }
+int h2_bot_difficulty_choice(int mask)
+{
+    int v;
+    for (v = 0; v < 6; v++) if (h2_bot_difficulty_of_choice(v) == (mask & H2_BOTDIFF_MIXED)) return v;
+    return 6;
+}
+/* The bot difficulty shared by the programs on one PC: H2_BOT_DIFFICULTY_FILE names a text file holding it in
+ * bot_difficulty's words, one line ("mixed"). The launcher scripts give it to the game and to the servers they start,
+ * so the game's menu, a server's console or web page and the launcher's own command all set every bot's level. Each
+ * program reads the file again at most once a second while its bots play (dm_scores) or its menu shows, and writes it
+ * when the difficulty is changed there. Without it each program keeps its own setting. */
+const char *h2_bot_difficulty_file(void)
+{
+    static char path[MAX_PATH];
+    static int done;
+    if (!done) {
+        const char *e = getenv("H2_BOT_DIFFICULTY_FILE");
+        snprintf(path, sizeof path, "%s", e ? e : "");
+        done = 1;
+    }
+    return path[0] ? path : NULL;
+}
+/* reads the file (now: at once, else at most once a second); 1 when it changed g_h2_bot_difficulty. A line that is
+ * not a difficulty (an empty or half-written file) changes nothing. */
+int h2_bot_difficulty_follow(int now)
+{
+    static DWORD at;
+    const char *path = h2_bot_difficulty_file();
+    char line[128];
+    FILE *f;
+    int mask = -1;
+    DWORD t = GetTickCount();
+    if (!path || (!now && at && t - at < 1000)) return 0;
+    at = t | 1;
+    if ((f = fopen(path, "r")) == NULL) return 0;
+    while (fgets(line, sizeof line, f)) {
+        char *v = line, *e;
+        while (*v == ' ' || *v == '\t') v++;
+        if (*v == '#' || *v == ';' || *v == '\r' || *v == '\n' || !*v) continue;
+        for (e = v + strlen(v); e > v && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t'); e--) e[-1] = 0;
+        mask = h2_bot_difficulty_parse(v);
+        if (!mask && _stricmp(v, "auto")) mask = -1;
+        break;
+    }
+    fclose(f);
+    if (mask < 0 || mask == g_h2_bot_difficulty) return 0;
+    g_h2_bot_difficulty = mask;
+    return 1;
+}
+/* a new difficulty from this program (the game's menu, a server's console or web page): the file first (written
+ * whole, then put in place, so a reader never sees half of it), then the setting */
+void h2_bot_difficulty_set(int mask)
+{
+    const char *path = h2_bot_difficulty_file();
+    mask &= H2_BOTDIFF_MIXED;
+    if (path) {
+        char tmp[MAX_PATH + 32], words[64];
+        FILE *f;
+        h2_bot_difficulty_text(mask, words, sizeof words);
+        snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
+        if ((f = fopen(tmp, "w")) != NULL) {
+            int ok = fprintf(f, "%s\n", words) > 0;
+            if (fclose(f) != 0) ok = 0;
+            if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
+        }
+    }
+    g_h2_bot_difficulty = mask;
+}
 #else
 extern volatile int g_h2_bot_difficulty;
 const char *h2_bot_difficulty_name(int d);
+int h2_bot_difficulty_follow(int now);
 #endif
 static int s_diff = H2_BOTDIFF_AUTO;   /* this bot's level this match (one drawn from the list) */
 static float s_skill_now = 0.5f;      /* ...and its skill */
+static int s_diff_from;               /* the setting it was drawn from (a change during the match: drawn again) */
 /* at each match start: a level drawn from the setting's list replaces the learned skill skill_load read */
 static void skill_pick(void)
 {
     static const float lv[] = { 0.2f, 0.5f, 0.75f, 1.0f, 1.35f };   /* easy, normal, heroic, legendary, mythic */
     int mask = g_h2_bot_difficulty, n = 0, i, k;
+    s_diff_from = mask;
     for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++) if (mask & (1 << i)) n++;
     s_diff = H2_BOTDIFF_AUTO;
     if (n) {
@@ -4905,7 +4999,14 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
         bot_log("[BOT] slayer: new match (scores back to 0, table %08X): what I knew of the others is forgotten\n", MEM32(0x52D898));
     }
     s_score_sum = sum; s_kill_sum = ksum;
+    h2_bot_difficulty_follow(0);
     if (!s_vh_open) chal_match_start(now);
+    else if (s_diff_from != g_h2_bot_difficulty) {   /* the setting changed during the match: a new level now */
+        skill_load();                                /* the learned level, for auto */
+        skill_pick();
+        bot_log("[BOT] challenge: the difficulty changed during the match: now %s, skill %.2f (reaction %.0f ms)\n",
+                h2_bot_difficulty_name(s_diff), s_skill, sk_react());
+    }
     if (s_my_slot >= 0) botset_add(dm_name(s_my_slot), 1);   /* its own name: a bot (for the other bots on this PC) */
     {   /* the humans in this match and the best human score */
         static char said[160];
