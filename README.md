@@ -452,7 +452,7 @@ every map including the Map Pack), local or over System Link.
   precision weapons) and eases back when it is far ahead.
 - **Difficulty** (servers): `bot_difficulty` in `[server]` sets the level instead: `easy`, `normal`,
   `heroic`, `legendary` (the hardest fair level), `mythic` (faster reactions and turns than a
-  person), `mixed` (easy to legendary), or a list such as `heroic,legendary,mythic`, from which each
+  person), `mixed` (easy to mythic), or a list such as `heroic,legendary,mythic`, from which each
   bot draws its level at every match start. `auto` (the default) is the learning level above; a
   fixed level leaves it as it was.
 - They drive, fly and man turrets, and choose weapons by how they have done with them.
