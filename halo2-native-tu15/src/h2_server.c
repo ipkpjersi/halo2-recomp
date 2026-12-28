@@ -317,7 +317,7 @@ static const SrvIniKey s_ini_keys[] = {
     { "server", "bot_difficulty", "auto", "The bots' skill: auto (each PC's level goes up while humans out-score the bots\n"
                                           "; and down slowly while the bots win), easy, normal, heroic, legendary, mythic\n"
                                           "; (past what a person can do: faster reactions and turns), mixed (easy to\n"
-                                          "; legendary), or a list such as heroic,legendary,mythic: each bot draws one of\n"
+                                          "; mythic), or a list such as heroic,legendary,mythic: each bot draws one of\n"
                                           "; the listed levels at every match start." },
     { "server", "shuffle", "0", "1: play the playlist in a random order." },
     { "server", "vote", "15", "After a match the players vote between three maps of the playlist for this many seconds\n"
