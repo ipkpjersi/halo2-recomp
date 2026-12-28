@@ -1457,6 +1457,7 @@ static DWORD WINAPI srv_thread(void *arg)
     DWORD screen_since = GetTickCount(), last_press = screen_since, enough_since = 0, last_status = screen_since - 60001;
     int cursor = 0;            /* main menu: 0 Campaign, 1 Xbox Live, 2 Split Screen, 3 System Link, 4 Settings */
     int matches = 0, ever_lobby = 0, on_boxes = 0;   /* on_boxes: on the four boxes (a bot's profile list may be over them) */
+    int join_own = 0;                                /* join=1: lobbies of its own it left (case 14) */
     /* the server's own profile (names above). The profile list starts on the profile the game remembers for pad 0
      * (data\Cache\preferences.dat); with none remembered (the frame moves the file aside when it remembers another one)
      * it starts on Create New Profile, whose A opens the name keyboard (167): then B and, next time, Down (pick) before
@@ -1729,13 +1730,23 @@ static DWORD WINAPI srv_thread(void *arg)
                 }
                 break;
             case 13:                                                                             /* Create New Game */
-                if (on > 2000) { 
+                /* join=1 after leaving a lobby of its own (case 14): longer, for the host's game to be listed */
+                if (on > (s_join && join_own ? 10000u : 2000u)) {
                     /* join=1: the first game listed under Create New Game instead */
                     if (s_join) { press(D_DOWN, 0, 0); press(0, B_A, 1500); srv_log("join: Down, A (the first game listed)\n"); last_press = now + 15000; }
                     else { press(0, B_A, 0); last_press = now + 5000; }
                 }
                 break;
             case 14:
+                /* join=1: a lobby with no player from another PC is this PC's own game (2026-12-28: the bot filler,
+                 * started with the MLG server, reached the game list before the MLG server's lobby was open: Down
+                 * did nothing on the empty list, A was Create New Game, and it sat in a lobby of its own for good).
+                 * A host's lobby always has the host's own player. B leaves it for the game list, to look again */
+                if (s_join && on > 3000 && lobby_players() <= local_players()) {
+                    press(0, B_B, 0); last_press = now + 5000;
+                    srv_log("join: this lobby is this PC's own (no game was listed yet): back to the game list\n");
+                    ever_lobby = 0; join_own++;
+                }
                 break;
             default:
                 /* on the four boxes while a bot picks its profile: its list, the name keyboard (167) or a sign-out
