@@ -3882,7 +3882,23 @@ int h2_bot_difficulty_follow(int now);
 static int s_diff = H2_BOTDIFF_AUTO;   /* this bot's level this match (one drawn from the list) */
 static float s_skill_now = 0.5f;      /* ...and its skill */
 static int s_diff_from;               /* the setting it was drawn from (a change during the match: drawn again) */
-/* at each match start: a level drawn from the setting's list replaces the learned skill skill_load read */
+/* at each match start: a level drawn from the setting's list replaces the learned skill skill_load read. The draw has
+ * a generator of its own, seeded from this program's id and the clock: rand() was never seeded, so every bot drew
+ * the same level every match (2026-12-28, a server's mixed: player 1 legendary, 2 heroic, 3 normal, 4 easy, never
+ * mythic). */
+static unsigned skill_rand(void)
+{
+    static uint32_t x;
+    if (!x) {
+        x = (uint32_t)GetTickCount() ^ ((uint32_t)GetCurrentProcessId() * 2654435761u) ^ (uint32_t)(uintptr_t)&x;
+        if (!x) x = 0x9E3779B9u;
+    }
+    x ^= x << 13;          /* xorshift32 */
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x;
+}
+
 static void skill_pick(void)
 {
     static const float lv[] = { 0.2f, 0.5f, 0.75f, 1.0f, 1.35f };   /* easy, normal, heroic, legendary, mythic */
@@ -3891,7 +3907,7 @@ static void skill_pick(void)
     for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++) if (mask & (1 << i)) n++;
     s_diff = H2_BOTDIFF_AUTO;
     if (n) {
-        k = rand() % n;
+        k = (int)(skill_rand() % (unsigned)n);
         for (i = H2_BOTDIFF_EASY; i <= H2_BOTDIFF_MYTHIC; i++) if ((mask & (1 << i)) && k-- == 0) { s_diff = i; break; }
         s_skill = lv[s_diff - H2_BOTDIFF_EASY];
     }
