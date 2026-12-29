@@ -2010,7 +2010,12 @@ static void paint(void)
     { RECT wr; GetWindowRect(s_hwnd, &wr); dst.x = wr.left; dst.y = wr.top; }
     memset(&blend, 0, sizeof blend);
     blend.BlendOp = AC_SRC_OVER;
-    blend.SourceConstantAlpha = video_playing() ? 255 : 242;
+    {   /* under Wine (Proton) fully opaque (2026-12-28): with the game fullscreen there, the game's picture showing
+         * through the menu flickered (in a match the game keeps running under it); windowed it did not */
+        static int wine = -1;
+        if (wine < 0) wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+        blend.SourceConstantAlpha = video_playing() || wine ? 255 : 242;
+    }
     blend.AlphaFormat = AC_SRC_ALPHA;           /* the pixels' alpha (all opaque) times the constant */
     UpdateLayeredWindow(s_hwnd, hdc, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA);
     SelectObject(mem, old);
