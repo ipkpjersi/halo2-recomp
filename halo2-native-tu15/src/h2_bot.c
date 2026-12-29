@@ -644,6 +644,9 @@ static int gt_run(void (*fn)(void))
 }
 #if BOT_PAD == 0
 void h2_bots_hidden_update(void);   /* below: bots in the background */
+volatile int g_h2_bot_joined;       /* h2_server.c: join=1, this PC's players play in another PC's game */
+#else
+extern volatile int g_h2_bot_joined;
 #endif
 #if BOT_PAD == 0
 void (*g_h2_bot_remote_tick[4])(void);     /* set by h2_bot_remote.c .. h2_bot_remote4.c where they are built in */
@@ -9428,6 +9431,12 @@ static void bot_step(DWORD now)
         if (s_solo && in_vehicle && s_ng_tank && target->at.z < eye.z + 2.0f && enemy_kind(target->obj) != EK_BANSHEE) at.z -= 0.35f;     /* a shell: at its feet, the blast does the rest */
         if (wraith || (s_newf && in_vehicle && s_ng_tank == 2)) {      /* measured 2026-12-27: it leaves 0.5 over the eye and s_shell_up above the look (0.06 on the level, 0.20 on a slope: learned from his own shells), 0.667 a tick, and falls 0.00357 a tick a tick */
             float dd = dist2d(at, eye); if (dd > 1.5f) at.z = eye.z + dd * tanf(atan2f(at.z - eye.z - 0.5f + 0.00357f * dd * dd / (2.0f * 0.667f * 0.667f), dd) - s_shell_up);
+        }
+        if (g_h2_bot_joined && s_mp) {
+            /* a joining PC (h2_server.c, join=1): the host fires each shot along the aim it has from this PC, which
+             * gets there about 2 ticks late (measured 2026-12-29: 60-70 ms, both servers on one PC), so a moving
+             * target was shot where it had been. Lead it by that too. */
+            at.x += (tv.x - mv.x) * 2.0f; at.y += (tv.y - mv.y) * 2.0f; at.z += (tv.z - mv.z) * 2.0f;
         }
         s_aim_pt = at; s_aim_pt_ok = 1;
         s_head_aim = 0;
