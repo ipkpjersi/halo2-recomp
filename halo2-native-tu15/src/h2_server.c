@@ -1163,17 +1163,16 @@ void h2_server_frame(void)
  * profile ([server] name). The players in the lobby and the match see the name in the local player's own properties
  * (0x4DA13C, below: the game sends them to the session every ~2 s). So once the session is up, the server's own
  * player is given spectator_name there while it is a spectator, and name again when a playlist entry makes it a bot.
- * Not before the session is up: the session would be made with it, and the game list would show it too. ---- */
+ * Not before the session is up: the session would be made with it, and the game list would show it too.
+ * Checked every frame: the game puts the profile's name back there when players join, and a check every 0.5 s let
+ * the old name go out to everyone for about 4 s (the filler's view of the lobby, 2026-12-28). ---- */
 static void spectator_name_apply(void)
 {
-    static DWORD t;
     static char said[20];
     uint32_t s = MEM32(0x535F34), u = 0x4DA13C;
     char want[20], have[20];
     int k;
-    DWORD now = GetTickCount();
-    if (!s_spec_name[0] || s_join || now - t < 500) return;
-    t = now;
+    if (!s_spec_name[0] || s_join) return;
     if (!s || !MEM32(s + 0x741C) || !MEM16(u)) return;   /* no session yet, or no profile signed in */
     if (s_spectator) snprintf(want, sizeof want, "%s", s_spec_name);
     else srv_name_get("name", want, sizeof want);
