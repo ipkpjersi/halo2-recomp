@@ -949,12 +949,28 @@ int halo2_overlay_active(void)
     return InterlockedCompareExchange(&s_mode, 0, 0) != MODE_NONE;
 }
 
+/* Under Wine (Proton) a window that covers its whole monitor is made a fullscreen window, and with the game fullscreen
+ * the overlay covered it too: KWin then kept swapping the two fullscreen windows, and the picture flickered between the
+ * game and the menu (2026-12-28; windowed it did not). There the overlay stops one pixel short of the bottom. */
+static void wine_not_fullscreen(RECT *r)
+{
+    static int wine = -1;
+    MONITORINFO mi;
+    if (wine < 0) wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+    mi.cbSize = sizeof mi;
+    if (!wine || !GetMonitorInfoA(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    if (r->left <= mi.rcMonitor.left && r->top <= mi.rcMonitor.top && r->right >= mi.rcMonitor.right &&
+        r->bottom >= mi.rcMonitor.bottom)
+        r->bottom = mi.rcMonitor.bottom - 1;
+}
+
 static void layout_overlay(HWND owner)
 {
     RECT r;
     if (!s_hwnd || !owner || !GetClientRect(owner, &r))
         return;
     MapWindowPoints(owner, NULL, (POINT *)&r, 2);
+    wine_not_fullscreen(&r);
     SetWindowPos(s_hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
@@ -1900,22 +1916,6 @@ static void draw_build(HDC hdc, int w, int h, RECT *box)
     ui_fonts_free(&f);
 }
 
-/* Under Wine (Proton) with the game fullscreen, the game's picture showing through the menu flickered (in a match
- * the game keeps running under it; windowed it did not, 2026-12-28): then every overlay is drawn fully opaque. */
-static int overlay_opaque(void)
-{
-    static int wine = -1;
-    HWND top = s_game ? GetAncestor(s_game, GA_ROOT) : NULL;
-    MONITORINFO mi;
-    RECT wr;
-    if (wine < 0) wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
-    if (!wine || !top || !GetWindowRect(top, &wr)) return 0;
-    mi.cbSize = sizeof mi;
-    if (!GetMonitorInfoA(MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST), &mi)) return 0;
-    return wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top && wr.right >= mi.rcMonitor.right &&
-           wr.bottom >= mi.rcMonitor.bottom;
-}
-
 static void paint(void)
 {
     RECT cr;
@@ -1936,11 +1936,11 @@ static void paint(void)
     hdc = GetDC(s_hwnd);
     mem = CreateCompatibleDC(hdc);
     if (s_mode == MODE_QUIT || s_mode == MODE_BUILD || s_mode == MODE_VOTE) {
-        /* Per-pixel alpha: the panel solid, the game around it dimmed (black, when overlay_opaque). */
+        /* Per-pixel alpha: the panel solid, the game around it dimmed. */
         BITMAPINFO bi;
         unsigned int *px = NULL;
         RECT box;
-        int x, y, opaque = overlay_opaque();
+        int x, y;
         memset(&bi, 0, sizeof bi);
         bi.bmiHeader.biSize = sizeof bi.bmiHeader;
         bi.bmiHeader.biWidth = w;
@@ -1971,7 +1971,7 @@ static void paint(void)
                 if (*p && x >= box.left && x < box.right && y >= box.top && y < box.bottom)
                     *p |= 0xFF000000u;          /* GDI leaves alpha at 0 */
                 else
-                    *p = opaque ? 0xFF000000u : 0xA0000000u;   /* black at 63% (opaque: overlay_opaque) */
+                    *p = 0xA0000000u;           /* black at 63% */
             }
         size.cx = w;
         size.cy = h;
@@ -2026,7 +2026,7 @@ static void paint(void)
     { RECT wr; GetWindowRect(s_hwnd, &wr); dst.x = wr.left; dst.y = wr.top; }
     memset(&blend, 0, sizeof blend);
     blend.BlendOp = AC_SRC_OVER;
-    blend.SourceConstantAlpha = video_playing() || overlay_opaque() ? 255 : 242;
+    blend.SourceConstantAlpha = video_playing() ? 255 : 242;
     blend.AlphaFormat = AC_SRC_ALPHA;           /* the pixels' alpha (all opaque) times the constant */
     UpdateLayeredWindow(s_hwnd, hdc, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA);
     SelectObject(mem, old);
