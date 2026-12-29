@@ -3883,14 +3883,24 @@ static int s_diff = H2_BOTDIFF_AUTO;   /* this bot's level this match (one drawn
 static float s_skill_now = 0.5f;      /* ...and its skill */
 static int s_diff_from;               /* the setting it was drawn from (a change during the match: drawn again) */
 /* at each match start: a level drawn from the setting's list replaces the learned skill skill_load read. The draw has
- * a generator of its own, seeded from this program's id and the clock: rand() was never seeded, so every bot drew
- * the same level every match (2026-12-28, a server's mixed: player 1 legendary, 2 heroic, 3 normal, 4 easy, never
- * mythic). */
+ * a generator of its own, seeded from this program's id, the clock and the bot's pad: rand() was never seeded, so
+ * every bot drew the same level every match (2026-12-28, a server's mixed: player 1 legendary, 2 heroic, 3 normal,
+ * 4 easy, never mythic). The seed goes through murmur3's finalizer: the bots of one server (one program, a copy of
+ * this file each, h2_bot_p2.c ..) draw at the same moment, and seeds that close made xorshift's first numbers alike
+ * (three bots of one server all normal). */
+static uint32_t skill_mix(uint32_t h)
+{
+    h ^= h >> 16; h *= 0x85EBCA6Bu;
+    h ^= h >> 13; h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return h;
+}
 static unsigned skill_rand(void)
 {
     static uint32_t x;
     if (!x) {
-        x = (uint32_t)GetTickCount() ^ ((uint32_t)GetCurrentProcessId() * 2654435761u) ^ (uint32_t)(uintptr_t)&x;
+        x = skill_mix(skill_mix((uint32_t)GetTickCount() ^ ((uint32_t)GetCurrentProcessId() * 2654435761u)) ^
+                      ((uint32_t)(BOT_PAD + 1) * 0x27D4EB2Fu) ^ (uint32_t)(uintptr_t)&x);
         if (!x) x = 0x9E3779B9u;
     }
     x ^= x << 13;          /* xorshift32 */
