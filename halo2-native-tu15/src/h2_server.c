@@ -1168,14 +1168,17 @@ void h2_server_frame(void)
  * the old name go out to everyone for about 4 s (the filler's view of the lobby, 2026-12-28). ---- */
 static void spectator_name_apply(void)
 {
-    static char said[20];
+    static char said[20], name[20];
+    static DWORD name_t;
     uint32_t s = MEM32(0x535F34), u = 0x4DA13C;
     char want[20], have[20];
     int k;
+    DWORD now;
     if (!s_spec_name[0] || s_join) return;
     if (!s || !MEM32(s + 0x741C) || !MEM16(u)) return;   /* no session yet, or no profile signed in */
-    if (s_spectator) snprintf(want, sizeof want, "%s", s_spec_name);
-    else srv_name_get("name", want, sizeof want);
+    now = GetTickCount();
+    if (!name_t || now - name_t >= 1000) { srv_name_get("name", name, sizeof name); name_t = now | 1; }   /* server.ini, once a second */
+    snprintf(want, sizeof want, "%s", s_spectator ? s_spec_name : name);
     if (!want[0]) return;
     wide_to_ascii(u, 16, have, sizeof have);
     if (strcmp(have, want)) {
