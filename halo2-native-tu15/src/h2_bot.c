@@ -5046,6 +5046,7 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
         /* who has which level, once a match: the match start line comes before the bot knows its own slot, so it
          * cannot name the bot; this one can (grep "[BOT] level:" over the bot logs for the whole lobby) */
         int t = s_team ? tm_slot_team(s_my_slot) : -1;
+        if (s_team && (t < 0 || t >= 8)) t = s_tm_my;   /* a joining PC's bots: the slot has no team there, the team code knows it */
         s_lvl_said = 1;
         bot_log("[BOT] level: %s%s%s is %s this match (skill %.2f)\n", dm_name(s_my_slot), t >= 0 ? " on " : "",
                 t >= 0 ? tm_color(t) : "", h2_bot_difficulty_name(s_diff), s_skill);
