@@ -3744,6 +3744,7 @@ static WSpot s_wsp[WSP_MAX];
 static int s_wsp_n;
 static DWORD s_up_t[DM_P][2];        /* when each slot's score last went up (the last two) */
 static int s_vh_open, s_vh_kills, s_vh_deaths, s_vb_kills, s_vb_deaths, s_vh_top, s_vh_mine, s_vh_named;
+static int s_lvl_said;      /* this match's "[BOT] level:" line is written (it waits for the bot's own slot and name) */
 #define VH_MAX 12
 static struct { char name[17]; int k, d; } s_vh[VH_MAX];   /* each human this match: my kills on them, their kills on me */
 static int s_vh_n;
@@ -4451,6 +4452,7 @@ static void chal_match_start(DWORD now)
     s_vh_open = 1; s_match_t = now;
     s_vh_kills = s_vh_deaths = s_vb_kills = s_vb_deaths = s_vh_top = s_vh_mine = s_vh_n = s_vh_named = 0;
     s_vh_humans = 0;
+    s_lvl_said = 0;
     memset(s_up_t, 0, sizeof s_up_t);
     botset_load();
     skill_load();
@@ -4662,6 +4664,11 @@ static int tm_slot_team(int slot)
 {
     uint32_t e = dm_datum(slot);
     return e && MEM16(e) ? (int16_t)MEM16(e + 0xC0) : -1;
+}
+static const char *tm_color(int team)
+{
+    static const char *tn[] = { "red", "blue", "yellow", "green", "purple", "orange", "brown", "pink" };
+    return team >= 0 && team < 8 ? tn[team] : "?";
 }
 static uint32_t tm_slot_obj(int slot)   /* its live body, 0 if dead */
 {
@@ -5032,8 +5039,17 @@ static void dm_scores(uint32_t mine_idx, DWORD now)
         skill_pick();
         bot_log("[BOT] challenge: the difficulty changed during the match: now %s, skill %.2f (reaction %.0f ms)\n",
                 h2_bot_difficulty_name(s_diff), s_skill, sk_react());
+        s_lvl_said = 0;
     }
     if (s_my_slot >= 0) botset_add(dm_name(s_my_slot), 1);   /* its own name: a bot (for the other bots on this PC) */
+    if (!s_lvl_said && s_my_slot >= 0 && strcmp(dm_name(s_my_slot), "?")) {
+        /* who has which level, once a match: the match start line comes before the bot knows its own slot, so it
+         * cannot name the bot; this one can (grep "[BOT] level:" over the bot logs for the whole lobby) */
+        int t = s_team ? tm_slot_team(s_my_slot) : -1;
+        s_lvl_said = 1;
+        bot_log("[BOT] level: %s%s%s is %s this match (skill %.2f)\n", dm_name(s_my_slot), t >= 0 ? " on " : "",
+                t >= 0 ? tm_color(t) : "", h2_bot_difficulty_name(s_diff), s_skill);
+    }
     {   /* the humans in this match and the best human score */
         static char said[160];
         char who[160];
