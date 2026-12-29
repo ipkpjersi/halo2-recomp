@@ -71,7 +71,7 @@ static int s_on = -1;
 static char s_ini[MAX_PATH], s_dir[MAX_PATH];
 static int s_min_players = 1, s_start_delay = 15, s_countdown = 10, s_score_default = -1, s_minutes_default = -1;
 static char s_host_default[16] = "spectator";
-static char s_spec_name[16];   /* [server] spectator_name: the server's own player's name while it is a spectator */
+static char s_spec_name[16];   /* [server] spectator_name: the server's own player's name (its profile); the game list keeps name */
 static SrvEntry s_list[SRV_MAX_LIST];
 static int s_list_n, s_list_at;
 /* the map the lobby is on now (do_setup), and when it was set: players' map status is read for it (map_check) */
@@ -311,7 +311,7 @@ static const SrvIniKey s_ini_keys[] = {
     { "server", "start_delay", "15", "Seconds in the lobby, once enough players are in, before the countdown." },
     { "server", "countdown", "10", "The start countdown, in seconds (3 or more)." },
     { "server", "host", "spectator", "The server's own player: spectator (never spawns) or bot." },
-    { "server", "spectator_name", "", "The server's own player's name while it is a spectator, in the lobby and the match\n"
+    { "server", "spectator_name", "", "The server's own player's name (its profile), in the lobby and the match\n"
                                       "; (at most 15 characters). name stays the game's name in the System Link game list.\n"
                                       "; Empty: name for both." },
     { "server", "bots", "0", "Bot players on this machine, 0-4 (with 4 the server's own player is a bot too)." },
@@ -614,6 +614,13 @@ static void srv_name_get(const char *key, char *out, int n)
     GetPrivateProfileStringA("server", key, "", t, sizeof t, s_ini);
     name_clean(t, out, n);
 }
+/* The server's own profile's name: spectator_name when it is set (and this server hosts), else name. The game list
+ * shows name all the same (spectator_name_apply). */
+static void srv_profile_name_get(char *out, int n)
+{
+    srv_name_get("spectator_name", out, n);
+    if (!out[0] || GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN")) srv_name_get("name", out, n);
+}
 /* NULL if it can be used, else why not. k: 0 = the server, 1-3 = a bot */
 static const char *srv_name_check(int k, const char *nm)
 {
@@ -622,7 +629,7 @@ static const char *srv_name_check(int k, const char *nm)
     if (!nm[0]) return k ? NULL : "the server needs a name";
     for (i = 0; i <= 3; i++) {
         if (i == k) continue;
-        if (i == 0) srv_name_get("name", other, sizeof other);
+        if (i == 0) srv_profile_name_get(other, sizeof other);
         else { char key[8]; snprintf(key, sizeof key, "bot%d", i); srv_name_get(key, other, sizeof other); }
         if (other[0] && !_stricmp(other, nm)) return i ? "a bot already has that name" : "the server already has that name";
     }
@@ -827,8 +834,8 @@ void h2_server_profiles_apply(void)
     }
     for (k = 0; k <= 3; k++) {
         char key[8];
-        if (k) snprintf(key, sizeof key, "bot%d", k); else snprintf(key, sizeof key, "name");
-        srv_name_get(key, nm, sizeof nm);
+        if (k) { snprintf(key, sizeof key, "bot%d", k); srv_name_get(key, nm, sizeof nm); }
+        else srv_profile_name_get(nm, sizeof nm);
         if (!nm[0]) continue;
         if (k) snprintf(fold, sizeof fold, "%s\\0000B0700%03d", dir, k);
         else snprintf(fold, sizeof fold, "%s\\" SRV_PROFILE, dir);
@@ -845,7 +852,7 @@ void h2_server_profiles_apply(void)
      * remembered profile at 0x20, its name UTF-16 at 0x2C. When it is another profile, the file is moved aside so the
      * game starts with none remembered and the menu walk takes the server's (the first time, the player's own file is
      * kept as preferences.dat.before-server); the game writes a new one remembering the server's profile. */
-    srv_name_get("name", nm, sizeof nm);
+    srv_profile_name_get(nm, sizeof nm);
     snprintf(fold, sizeof fold, "%s\\" SRV_PROFILE, dir);
     srv_start_note("");
     if (nm[0] && profile_name(fold, cur, sizeof cur)) {
@@ -1159,36 +1166,36 @@ void h2_server_frame(void)
     web_frame();
 }
 
-/* ---- spectator_name (2026-12-28): the System Link game list shows the name the session was made with, the server's
- * profile ([server] name). The players in the lobby and the match see the name in the local player's own properties
- * (0x4DA13C, below: the game sends them to the session every ~2 s). So once the session is up, the server's own
- * player is given spectator_name there while it is a spectator, and name again when a playlist entry makes it a bot.
- * Not before the session is up: the session would be made with it, and the game list would show it too.
- * Checked every frame: the game puts the profile's name back there when players join, and a check every 0.5 s let
- * the old name go out to everyone for about 4 s (the filler's view of the lobby, 2026-12-28). ---- */
+/* ---- spectator_name (2026-12-28): Halo 2 lists a game under its host player's name, and the server's own player is
+ * the spectator. The name a player has in the lobby and the match is the one it entered the session with (its
+ * "current" properties, session + 0x1138 + k * 0x13C + 0x90): the host does not take a new requested name from a
+ * player already in, so writing the local player's properties (0x4DA13C) changed only the requested name, and every
+ * PC (the filler, the player's game) kept showing the old one. So the server's profile has spectator_name
+ * (srv_profile_name_get), and once the session is up its advertised name, session + 0x80 and + 0xA0 (the host's
+ * name, made from the profile; the filler's and the player's games hold the same two), is name. Checked every
+ * frame. With spectator_name set the server's player keeps it in a playlist entry that makes it a bot too. ---- */
 static void spectator_name_apply(void)
 {
     static char said[20], name[20];
     static DWORD name_t;
-    uint32_t s = MEM32(0x535F34), u = 0x4DA13C;
-    char want[20], have[20];
-    int k;
+    uint32_t s = MEM32(0x535F34);
+    char have[20];
+    int k, o;
     DWORD now;
     if (!s_spec_name[0] || s_join) return;
-    if (!s || !MEM32(s + 0x741C) || !MEM16(u)) return;   /* no session yet, or no profile signed in */
+    if (!s || !MEM32(s + 0x741C)) return;   /* no session yet */
     now = GetTickCount();
     if (!name_t || now - name_t >= 1000) { srv_name_get("name", name, sizeof name); name_t = now | 1; }   /* server.ini, once a second */
-    snprintf(want, sizeof want, "%s", s_spectator ? s_spec_name : name);
-    if (!want[0]) return;
-    wide_to_ascii(u, 16, have, sizeof have);
-    if (strcmp(have, want)) {
-        for (k = 0; k < 15 && want[k]; k++) MEM16(u + k * 2) = (uint16_t)(unsigned char)want[k];
-        for (; k < 16; k++) MEM16(u + k * 2) = 0;
+    if (!name[0]) return;
+    for (o = 0x80; o <= 0xA0; o += 0x20) {
+        wide_to_ascii(s + o, 16, have, sizeof have);
+        if (!strcmp(have, name)) continue;
+        for (k = 0; k < 15 && name[k]; k++) MEM16(s + o + k * 2) = (uint16_t)(unsigned char)name[k];
+        for (; k < 16; k++) MEM16(s + o + k * 2) = 0;
     }
-    if (strcmp(said, want)) {
-        snprintf(said, sizeof said, "%s", want);
-        srv_log("names: the server's own player is \"%s\" in the lobby and the match%s\n", want,
-                s_spectator ? " (spectator_name; the game list keeps name)" : "");
+    if (strcmp(said, name)) {
+        snprintf(said, sizeof said, "%s", name);
+        srv_log("names: the game is listed as \"%s\" (name); the server's own player is \"%s\" (spectator_name)\n", name, s_spec_name);
     }
 }
 
@@ -1449,7 +1456,7 @@ static DWORD WINAPI srv_thread(void *arg)
          * go straight to Down, A instead of finding out through the name keyboard */
         char pf[MAX_PATH], nm[20];
         snprintf(pf, sizeof pf, "%s\\%s\\Cache\\preferences.dat", s_dir, h2_data_name());
-        srv_name_get("name", nm, sizeof nm);
+        srv_profile_name_get(nm, sizeof nm);
         char was[20] = "";
         FILE *f;
         snprintf(pf, sizeof pf, "%s\\%s\\Cache\\server_list_start.txt", s_dir, h2_data_name());
@@ -1610,7 +1617,7 @@ static DWORD WINAPI srv_thread(void *arg)
             case 6:                                                                              /* main menu */
                 if (on > 2500 && !name_done) {
                     char want[20], have[20], fold[MAX_PATH];
-                    srv_name_get("name", want, sizeof want);
+                    srv_profile_name_get(want, sizeof want);
                     wide_to_ascii(0x51DB4Cu, 16, have, sizeof have);
                     srv_udata(fold, sizeof fold);
                     strncat(fold, "\\" SRV_PROFILE, sizeof fold - strlen(fold) - 1);
@@ -1718,7 +1725,7 @@ static DWORD WINAPI srv_thread(void *arg)
                 if (cur == 167 && !name_done && !ever_lobby && on > 2000) {
                     {   /* back on the list, on Create New Profile: the server's place in it */
                         char want[20];
-                        srv_name_get("name", want, sizeof want);
+                        srv_profile_name_get(want, sizeof want);
                         pick = srv_list_pos(want, NULL);
                     }
                     press(0, B_B, 0); last_press = now + 4000;
