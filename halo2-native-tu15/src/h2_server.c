@@ -487,6 +487,9 @@ static void load_config(void)
     /* [server] join=1 (dev, 2026-12-08: the user's Origin bots play on the Unraid server): this PC joins the first
      * System Link game listed instead of hosting; its bots (bots=4: its own player too) play there. H2_TEST_JOIN=1 too. */
     s_join = GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN");
+    {   extern volatile int g_h2_bot_joined;   /* h2_bot.c: its bots lead moving targets by the trip to the host */
+        g_h2_bot_joined = s_join;
+    }
     {   /* [server] join_team=red|blue (or 0|1): this PC's players ask for that team in the host's lobby */
         char v[16];
         GetPrivateProfileStringA("server", "join_team", "", v, sizeof v, s_ini);
