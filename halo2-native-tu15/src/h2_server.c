@@ -71,7 +71,6 @@ static int s_on = -1;
 static char s_ini[MAX_PATH], s_dir[MAX_PATH];
 static int s_min_players = 1, s_start_delay = 15, s_countdown = 10, s_score_default = -1, s_minutes_default = -1;
 static char s_host_default[16] = "spectator";
-static char s_spec_name[16];   /* [server] spectator_name: the server's own player's name (its profile); the game list keeps name */
 static SrvEntry s_list[SRV_MAX_LIST];
 static int s_list_n, s_list_at;
 /* the map the lobby is on now (do_setup), and when it was set: players' map status is read for it (map_check) */
@@ -335,9 +334,9 @@ static const SrvIniKey s_ini_keys[] = {
     { "server", "start_delay", "15", "Seconds in the lobby, once enough players are in, before the countdown." },
     { "server", "countdown", "10", "The start countdown, in seconds (3 or more)." },
     { "server", "host", "spectator", "The server's own player: spectator (never spawns) or bot." },
-    { "server", "spectator_name", "", "The server's own player's name (its profile), in the lobby and the match\n"
-                                      "; (at most 15 characters). name stays the game's name in the System Link game list.\n"
-                                      "; Empty: name for both." },
+    { "server", "host_displayname", "", "The server's own player's name (its profile), in the lobby and the match\n"
+                                        "; (at most 15 characters). name stays the game's name in the System Link game list.\n"
+                                        "; Empty: a bot's name when that player is a bot (host=bot, or bots=4), else name." },
     { "server", "bots", "0", "Bot players on this machine, 0-4 (with 4 the server's own player is a bot too)." },
     { "server", "bot_limit", "16", "No more bots join once the lobby has this many players (2-16)." },
     { "server", "bot_difficulty", "auto", "The bots' skill: auto (each PC's level goes up while humans out-score the bots\n"
@@ -486,7 +485,6 @@ static void load_config(void)
     static char buf[65536];
     char *p;
     GetPrivateProfileStringA("server", "host", "spectator", s_host_default, sizeof s_host_default, s_ini);
-    GetPrivateProfileStringA("server", "spectator_name", "", s_spec_name, sizeof s_spec_name, s_ini);
     s_min_players = GetPrivateProfileIntA("server", "min_players", 1, s_ini);
     s_shuffle = GetPrivateProfileIntA("server", "shuffle", 0, s_ini) ? 1 : 0;
     s_start_delay = GetPrivateProfileIntA("server", "start_delay", 15, s_ini);
@@ -665,12 +663,67 @@ static void srv_name_get(const char *key, char *out, int n)
     GetPrivateProfileStringA("server", key, "", t, sizeof t, s_ini);
     name_clean(t, out, n);
 }
-/* The server's own profile's name: spectator_name when it is set (and this server hosts), else name. The game list
- * shows name all the same (spectator_name_apply). */
+/* host_displayname empty and the server's own player a bot (host=bot, or bots=4): one of the bots' built-in names
+ * (h2_bot.c), so it looks like the other bots, and the bots on other PCs know it for a bot (they know those names).
+ * Never one this PC's bots have. Picked once a run; the one the profile already has is kept from one run to the next. */
+const char *h2_bot_builtin_name(int i);
+static int profile_name(const char *fold, char *out, int n);
+static void host_bot_name(char *out, int n)
+{
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static char pick[20];
+    static int done;
+    char h[16];
+    out[0] = 0;
+    GetPrivateProfileStringA("server", "host", "spectator", h, sizeof h, s_ini);
+    if (_stricmp(h, "bot") && GetPrivateProfileIntA("server", "bots", 0, s_ini) < 4) return;
+    AcquireSRWLockExclusive(&lock);
+    if (!done) {
+        char dir[MAX_PATH], pat[MAX_PATH], fold[MAX_PATH], cur[20], used[16][20];
+        unsigned r = (unsigned)GetTickCount() * 2654435761u ^ (unsigned)GetCurrentProcessId() ^ 0x9E3779B9u;
+        int nu = 0, i, k, free_n = 0;
+        const char *c;
+        WIN32_FIND_DATAA fd;
+        HANDLE fh;
+        done = 1;
+        for (k = 1; k <= 3; k++) {   /* bot1-bot3 (each gets a profile at the start) */
+            char key[8];
+            snprintf(key, sizeof key, "bot%d", k);
+            srv_name_get(key, used[nu], sizeof used[nu]);
+            if (used[nu][0]) nu++;
+        }
+        srv_udata(dir, sizeof dir);
+        snprintf(pat, sizeof pat, "%s\\*", dir);
+        if ((fh = FindFirstFileA(pat, &fd)) != INVALID_HANDLE_VALUE) {   /* this PC's bot profiles (0000B07...) */
+            do {
+                if (nu >= 16 || !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || strncmp(fd.cFileName, "0000B07", 7)) continue;
+                snprintf(fold, sizeof fold, "%s\\%s", dir, fd.cFileName);
+                if (profile_name(fold, used[nu], sizeof used[nu]) && used[nu][0]) nu++;
+            } while (FindNextFileA(fh, &fd));
+            FindClose(fh);
+        }
+        snprintf(fold, sizeof fold, "%s\\" SRV_PROFILE, dir);
+        if (!profile_name(fold, cur, sizeof cur)) cur[0] = 0;
+        for (i = 0; (c = h2_bot_builtin_name(i)) != NULL; i++) {
+            for (k = 0; k < nu && _stricmp(used[k], c); k++) ;
+            if (k < nu) continue;                                                     /* one of this PC's bots has it */
+            if (!strcmp(c, cur)) { snprintf(pick, sizeof pick, "%s", c); break; }   /* the last run's: kept */
+            r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+            if (r % (unsigned)++free_n == 0) snprintf(pick, sizeof pick, "%s", c);   /* every free one as likely */
+        }
+        if (pick[0]) srv_log("names: host_displayname is empty and the server's own player is a bot: it is \"%s\"\n", pick);
+    }
+    snprintf(out, n, "%s", pick);
+    ReleaseSRWLockExclusive(&lock);
+}
+/* The server's own profile's name: host_displayname when it is set, else a bot's name when that player is a bot
+ * (host_bot_name), else name. A joining server's is name. The game list shows name all the same (host_name_apply). */
 static void srv_profile_name_get(char *out, int n)
 {
-    srv_name_get("spectator_name", out, n);
-    if (!out[0] || GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN")) srv_name_get("name", out, n);
+    if (GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN")) { srv_name_get("name", out, n); return; }
+    srv_name_get("host_displayname", out, n);
+    if (!out[0]) host_bot_name(out, n);
+    if (!out[0]) srv_name_get("name", out, n);
 }
 /* NULL if it can be used, else why not. k: 0 = the server, 1-3 = a bot */
 static const char *srv_name_check(int k, const char *nm)
@@ -1181,7 +1234,7 @@ static void trace_player(void)
 /* the network update, every frame on the game thread */
 static void balance_teams(void);
 static void join_team_apply(void);
-static void spectator_name_apply(void);
+static void host_name_apply(void);
 void h2_server_frame(void)
 {
     if (s_on != 1) return;   /* h2_server_init (co-op setup) set it up */
@@ -1198,7 +1251,7 @@ void h2_server_frame(void)
         srv_log("bot difficulty %s, from %s (the bots in a match draw their level again now)\n", v,
                 h2_bot_difficulty_file() ? h2_bot_difficulty_file() : "the setting");
     }
-    spectator_name_apply();
+    host_name_apply();
     if (s_want_start && !s_start_done && s_in_lobby) {
         do_start();
         InterlockedExchange(&s_start_t, (LONG)(GetTickCount() | 1));
@@ -1230,23 +1283,31 @@ void h2_server_frame(void)
     web_frame();
 }
 
-/* ---- spectator_name (2026-12-28): Halo 2 lists a game under its host player's name, and the server's own player is
- * the spectator. The name a player has in the lobby and the match is the one it entered the session with (its
+/* ---- host_displayname (2026-12-28): Halo 2 lists a game under its host player's name, and the server's own player (a
+ * spectator, or a bot) needs a name of its own. The name a player has in the lobby and the match is the one it entered the session with (its
  * "current" properties, session + 0x1138 + k * 0x13C + 0x90): the host does not take a new requested name from a
  * player already in, so writing the local player's properties (0x4DA13C) changed only the requested name, and every
- * PC (the filler, the player's game) kept showing the old one. So the server's profile has spectator_name
+ * PC (the filler, the player's game) kept showing the old one. So the server's profile has that name
  * (srv_profile_name_get), and once the session is up its advertised name, session + 0x80 and + 0xA0 (the host's
  * name, made from the profile; the filler's and the player's games hold the same two), is name. Checked every
- * frame. With spectator_name set the server's player keeps it in a playlist entry that makes it a bot too. ---- */
-static void spectator_name_apply(void)
+ * frame. The server's player keeps its name in a playlist entry that changes the host. ---- */
+static void host_name_apply(void)
 {
-    static char said[20], name[20];
+    static char said[20], name[20], me[20];
     static DWORD name_t;
+    static int me_got;   /* 1: the profile's name is not name (at the start), so there is something to keep apart; -1: not */
     uint32_t s = MEM32(0x535F34);
     char have[20];
     int k, o;
     DWORD now;
-    if (!s_spec_name[0] || s_join) return;
+    if (s_join) return;
+    if (!me_got) {
+        char nm[20];
+        srv_profile_name_get(me, sizeof me);
+        srv_name_get("name", nm, sizeof nm);
+        me_got = me[0] && strcmp(me, nm) ? 1 : -1;
+    }
+    if (me_got < 0) return;
     if (!s || !MEM32(s + 0x741C)) return;   /* no session yet */
     now = GetTickCount();
     if (!name_t || now - name_t >= 1000) { srv_name_get("name", name, sizeof name); name_t = now | 1; }   /* server.ini, once a second */
@@ -1259,7 +1320,7 @@ static void spectator_name_apply(void)
     }
     if (strcmp(said, name)) {
         snprintf(said, sizeof said, "%s", name);
-        srv_log("names: the game is listed as \"%s\" (name); the server's own player is \"%s\" (spectator_name)\n", name, s_spec_name);
+        srv_log("names: the game is listed as \"%s\" (name); the server's own player is \"%s\"\n", name, me);
     }
 }
 
