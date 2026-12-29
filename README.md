@@ -241,9 +241,11 @@ Requirements: Visual Studio 2022 with the C++ x64 tools and "C++ Clang tools for
    halo2-native-tu15\analysis\run-pipeline.ps1
    halo2-native-tu15\analysis\run-lift.ps1
    python halo2-native-tu15\analysis\apply-gen-patches.py
+   python halo2-native-tu15\analysis\recover-functions.py 0023E5A2:514 00331F68:2 00412A20:268
    ```
-   This writes the generated C to `halo2-native-tu15\src\recomp\gen\` and reapplies the
-   hand edits to it.
+   This writes the generated C to `halo2-native-tu15\src\recomp\gen\`, reapplies the
+   hand edits to it, and adds three functions the analysis does not find. Without the last
+   step the game's `fmod(0, y)` goes wrong and the log fills with `Failed to resolve VA`.
 3. **Lift the content downloader** (`downloader.xbe`, the disc's Xbox Live content
    installer). Copy `halo2-native-tu15\game\downloader.xbe` to
    `halo2-native-tu15\analysis-downloader\downloader.xbe`, then run:
