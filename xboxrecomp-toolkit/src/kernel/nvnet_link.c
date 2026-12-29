@@ -1068,7 +1068,9 @@ static void kai_text(const char *buf, int n)
 }
 
 /* ---- the machines heard (for the log and a server's console): first frame, and quiet for PEER_QUIET_MS ---- */
-#define PEER_MAX 32
+/* 128 (2026-12-28; was 32): the public server had 38 machines at once, most of them only listing it. With the table full
+ * they pushed each other out all the time, and a machine out of it is sent nothing until it is heard again (1-3 s). */
+#define PEER_MAX 128
 #define PEER_QUIET_MS 30000
 /* ip/port: the path taken from this machine (the first heard; a broadcast-reachable one wins over a routed one, and
  * another takes over after LAN_FRESH_MS of silence on it); lan: that address is on a subnet our broadcast reaches;
@@ -1380,15 +1382,25 @@ int nvlink_peer_ping(const uint8_t mac[6], int *last_ms, int *avg_ms, int *loss_
  * broadcast once and never again, a frame to one machine until it is acknowledged. A server's answers by broadcast
  * alone were lost often enough on a handheld on Wi-Fi that its game left Available Games for a second about four times
  * a minute (2026-12-26). The broadcast still goes out, for machines not heard yet; the second copy to arrive is
- * dropped (frame_dup), or by the game's own protocol in older versions. */
+ * dropped (frame_dup), or by the game's own protocol in older versions.
+ * A frame for one machine heard this way goes to that machine only (2026-12-28): the public server sent every
+ * player's frames to all 17 machines that had it in their list, playing or not, so 94% of what it sent was for
+ * somebody else. Broadcast frames, and frames for a machine not heard (or heard another way), still go to all. */
 static int peer_direct(const uint8_t *frame, struct sockaddr_in *out, int max)
 {
     DWORD now = GetTickCount();
-    int i, j, n = 0;
+    int i, j, n = 0, only = -1;
     if (!s_peer_ready) return 0;
     EnterCriticalSection(&s_peer_lock);
+    if (!(frame[0] & 1))
+        for (i = 0; i < PEER_MAX && only < 0; i++) {
+            const LinkPeer *p = &s_peer[i];
+            if (p->first && !p->quiet && p->via == 'l' && p->ip && now - p->last <= PEER_QUIET_MS && !memcmp(frame, p->mac, 6))
+                only = i;
+        }
     for (i = 0; i < PEER_MAX && n < max; i++) {
         const LinkPeer *p = &s_peer[i];
+        if (only >= 0 && i != only) continue;
         if (!p->first || p->quiet || p->via != 'l' || !p->ip || now - p->last > PEER_QUIET_MS)
             continue;
         /* a LAN machine is reached by our broadcasts, unless it listens on another port (a second copy on its PC) */

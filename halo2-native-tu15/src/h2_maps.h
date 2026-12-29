@@ -16,6 +16,9 @@ void h2_maps_answer(int kind, int yes);
 /* A line for the screen (a download's progress, done, failed): 1 and the text when it changed since *seq. */
 int  h2_maps_note(int *seq, char *out, size_t n);
 
+/* the System Link list has opened: with the consoles' key no Recomp server answers this game, so say so there */
+void h2_maps_link_list(void);
+
 /* the server: the community packages it offers, for its web page */
 int  h2_maps_offered(void);
 int  h2_maps_describe(int i, char *title, size_t tn, char *author, size_t an, char *maps, size_t mn, unsigned *mb, unsigned *sent);

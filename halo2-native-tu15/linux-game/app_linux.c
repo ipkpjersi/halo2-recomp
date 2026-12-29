@@ -361,7 +361,8 @@ static void read_env_txt(const char *dir)
 }
 
 /* Test only (H2_VPAD=<file>): a virtual Xbox pad driven by lines read from that file (a FIFO): a, b, x, y, start,
- * back, up, down, left, right, lb, rb (a press), backstart (Back held, Start pressed), backrs (Back held, right
+ * back, up, down, left, right, lb, rb, l3, r3 (a press), lu ld ll lr ru rd rl rr (a stick held up, down, left or
+ * right for a second), backstart (Back held, Start pressed), backrs (Back held, right
  * stick pressed). For testing the controller
  * path where there is no pad (WSL); the game and the settings menu see it as any pad. */
 /* The capture build (bugcapture_linux.c, -DH2_BUGCAPTURE=ON) takes Delete from the event, so a tap shorter than a
@@ -386,6 +387,7 @@ static void *vpad_thread(void *path)
         { "up", SDL_GAMEPAD_BUTTON_DPAD_UP }, { "down", SDL_GAMEPAD_BUTTON_DPAD_DOWN },
         { "left", SDL_GAMEPAD_BUTTON_DPAD_LEFT }, { "right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT },
         { "lb", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER }, { "rb", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER },
+        { "l3", SDL_GAMEPAD_BUTTON_LEFT_STICK }, { "r3", SDL_GAMEPAD_BUTTON_RIGHT_STICK },
     };
     char line[64];
     for (;;) {
@@ -401,6 +403,12 @@ static void *vpad_thread(void *path)
             if (!strcmp(line, "backrs")) {          /* the capture build's trigger (bugcapture_linux.c) */
                 int br[2] = { SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_RIGHT_STICK };
                 vpad_press(br, 2);
+            }
+            if (strlen(line) == 2 && strchr("lr", line[0]) && strchr("udlr", line[1])) {
+                int ax = (line[0] == 'r' ? 2 : 0) + (line[1] == 'u' || line[1] == 'd');
+                SDL_SetJoystickVirtualAxis(s_vpad, ax, line[1] == 'u' || line[1] == 'l' ? -32767 : 32767);
+                SDL_Delay(1000);
+                SDL_SetJoystickVirtualAxis(s_vpad, ax, 0);
             }
             for (i = 0; i < sizeof names / sizeof names[0]; i++)
                 if (!strcmp(line, names[i].name)) vpad_press(&names[i].b, 1);

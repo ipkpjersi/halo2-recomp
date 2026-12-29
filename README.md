@@ -328,6 +328,12 @@ Turn on **Mouse aim** in the F1 menu, or in `config.exe` (CONTROLS).
   in F1 (applied at once) or in Config.exe.
 - **Keys:** `keymap.ini` has Halo 2 for Windows' layout. The player's copy, with any changes,
   is `data\keymap.ini` (`SaveData\keymap.ini` in a development tree).
+  Each key does what the CONTROLS page says, whatever Thumbsticks and Button Layout the
+  Halo 2 profile has. **Clear All** empties the page to set every key yourself; the menus
+  keep working with the arrows, Enter, Space and Backspace.
+- **Controller buttons:** the CONTROLLER page (**Buttons** on Android) sets the button of each
+  action and which stick moves. It counts in play only: the menus keep A and B. Left at the
+  defaults, the profile's own layouts apply.
 - **Controller only on Xbox Live:** sign-in is never blocked. The mouse turns itself off
   (aim, buttons, menu clicks, the captured pointer) when the player picks XBOX LIVE in the
   main menu, and back on with Campaign, Split Screen or System Link.

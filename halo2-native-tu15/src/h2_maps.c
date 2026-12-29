@@ -49,6 +49,9 @@
 typedef struct { uint32_t ip; uint16_t port; } NvlinkAddr;       /* nvnet_link.h */
 void nvlink_set_map_handler(void (*cb)(const uint8_t *msg, int n, const NvlinkAddr *from, int from_server));
 int  nvlink_players(NvlinkAddr *out, int max);
+/* Every machine heard, not only as many as a lobby holds: the public server had 38 on its port with 15 playing, so the first
+ * 16 were partly idle menus and players missed the vote and the map messages (2026-12-28). */
+#define HEARD_MAX 128
 int  nvlink_map_send(const NvlinkAddr *to, const void *msg, int n);
 void nvlink_own_mac(uint8_t mac[6]);
 int  h2_server_on(void);
@@ -141,6 +144,19 @@ static void note(const char *text)
     snprintf(s_note, sizeof s_note, "%s", text);
     LeaveCriticalSection(&s_cs);
     InterlockedIncrement(&s_note_seq);
+}
+void h2_maps_link_list(void)
+{
+    const char *on = getenv("RECOMP_XBOX_TITLE_LAN_KEY"), *k = getenv("RECOMP_XBOX_TITLE_KEYS"), *l = getenv("RECOMP_XBOX_LAN_KEY");
+    if (!s_ready || h2_server_on()) return;
+    if (!((on && on[0] == '1' && k && GetFileAttributesA(k) != INVALID_FILE_ATTRIBUTES) ||
+          (l && GetFileAttributesA(l) != INVALID_FILE_ATTRIBUTES))) return;
+#if defined(H2_LINUX_GAME) || defined(__linux__)
+    note(T("Public server hidden: System Link is set to Xbox and xemu (Halo 2 Settings, NETWORK)."));
+#else
+    note(T("Public server hidden: System Link is set to Xbox and xemu (F1, NETWORK)."));
+#endif
+    fprintf(stderr, "[MAPS] the public server is hidden: System Link is set to Xbox and xemu\n");
 }
 /* a save that could not be written (kernel_saveguard.c): the same line at the top tells the player, as the game does not */
 extern void (*xbox_save_failed_hook)(int restored);
@@ -463,9 +479,9 @@ static void srv_list(void)
 {
     static uint8_t part[LIST_PARTS][1300];
     int len[LIST_PARTS], n = 0, i, k, np;
-    NvlinkAddr to[16];
+    NvlinkAddr to[HEARD_MAX];
     uint32_t id = s_list_id;
-    if ((np = nvlink_players(to, 16)) <= 0) return;
+    if ((np = nvlink_players(to, HEARD_MAX)) <= 0) return;
     EnterCriticalSection(&s_cs);
     for (i = 0; i < s_pairs_n && n < 3; n++) {      /* the playlist's maps, whole pairs in each part */
         uint8_t *b = part[n];
@@ -706,9 +722,9 @@ static int poll_tally(void)
 }
 static void vote_out(int secs, int winner)
 {
-    NvlinkAddr to[16];
+    NvlinkAddr to[HEARD_MAX];
     uint8_t b[23 + H2_VOTE_MAX * 150];
-    int np = nvlink_players(to, 16), i, k, o = 23;
+    int np = nvlink_players(to, HEARD_MAX), i, k, o = 23;
     if (!s_ready || np <= 0) return;
     EnterCriticalSection(&s_cs);
     poll_tally();
@@ -825,9 +841,9 @@ static void cl_vote(const uint8_t *m, int n, const NvlinkAddr *from)
 }
 void h2_maps_need(const char *map, const char *leaf)
 {
-    NvlinkAddr to[16];
+    NvlinkAddr to[HEARD_MAX];
     uint8_t b[108];
-    int np = nvlink_players(to, 16), k;
+    int np = nvlink_players(to, HEARD_MAX), k;
     if (!s_ready) return;
     memset(b, 0, sizeof b);
     b[0] = h2_maps_activity(leaf, GetTickCount()) >= 0 ? 'A' : 'N'; b[1] = 1;
