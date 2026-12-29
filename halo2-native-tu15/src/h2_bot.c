@@ -10413,6 +10413,20 @@ corner_done: ;
                         s_solo_in = now + 3000;
                         bot_log("[BOT] fight: 2 s of shots did nothing at %.1f: going nearer\n", target->d);
                     }
+                    if (s_hurt_ms > 4000u && s_mp && !in_vehicle && target->slot >= 0 && target->los == 1 && target->d < 20.0f &&
+                        MEM32(target->obj + 0x14) == NONE_IDX) {
+                        /* a player on foot in plain sight (in multiplayer the sight test sees crates, barriers and
+                         * vehicles too): the shots missed, nothing is in the way. Leaving it for 15 s and more let a
+                         * person walk past the bots (2026-12-29 on Lockout: one burst, a miss, then nothing): keep at it.
+                         * Not one in a vehicle: a tank's driver can't be hurt from outside it */
+                        static DWORD said;
+                        if (now - said > 30000) {
+                            said = now;
+                            bot_log("[BOT] target %08X at %.1f: 4 s of firing did not hurt it, but it is a player in "
+                                    "plain sight: keeping at it\n", target->unit, target->d);
+                        }
+                        s_hurt_ms = 0;
+                    }
                     if (s_hurt_ms > (s_solo ? 8000u : 4000u)) {
                         if (in_vehicle && target->at.z - eye.z > 2.0f && atan2f(target->at.z - eye.z, dist2d(target->at, eye)) > 0.6f) {
                             VSide *hv = vside_get(MEM32(object_ptr(vehicle)), 4, 1);
