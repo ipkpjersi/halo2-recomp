@@ -71,6 +71,7 @@ static int s_on = -1;
 static char s_ini[MAX_PATH], s_dir[MAX_PATH];
 static int s_min_players = 1, s_start_delay = 15, s_countdown = 10, s_score_default = -1, s_minutes_default = -1;
 static char s_host_default[16] = "spectator";
+static char s_spec_name[16];   /* [server] spectator_name: the server's own player's name while it is a spectator */
 static SrvEntry s_list[SRV_MAX_LIST];
 static int s_list_n, s_list_at;
 /* the map the lobby is on now (do_setup), and when it was set: players' map status is read for it (map_check) */
@@ -320,6 +321,9 @@ static const SrvIniKey s_ini_keys[] = {
     { "server", "start_delay", "15", "Seconds in the lobby, once enough players are in, before the countdown." },
     { "server", "countdown", "10", "The start countdown, in seconds (3 or more)." },
     { "server", "host", "spectator", "The server's own player: spectator (never spawns) or bot." },
+    { "server", "spectator_name", "", "The server's own player's name while it is a spectator, in the lobby and the match\n"
+                                      "; (at most 15 characters). name stays the game's name in the System Link game list.\n"
+                                      "; Empty: name for both." },
     { "server", "bots", "0", "Bot players on this machine, 0-4 (with 4 the server's own player is a bot too)." },
     { "server", "bot_limit", "16", "No more bots join once the lobby has this many players (2-16)." },
     { "server", "bot_difficulty", "auto", "The bots' skill: auto (each PC's level goes up while humans out-score the bots\n"
@@ -468,6 +472,7 @@ static void load_config(void)
     static char buf[65536];
     char *p;
     GetPrivateProfileStringA("server", "host", "spectator", s_host_default, sizeof s_host_default, s_ini);
+    GetPrivateProfileStringA("server", "spectator_name", "", s_spec_name, sizeof s_spec_name, s_ini);
     s_min_players = GetPrivateProfileIntA("server", "min_players", 1, s_ini);
     s_shuffle = GetPrivateProfileIntA("server", "shuffle", 0, s_ini) ? 1 : 0;
     s_start_delay = GetPrivateProfileIntA("server", "start_delay", 15, s_ini);
@@ -1153,6 +1158,7 @@ static void trace_player(void)
 /* the network update, every frame on the game thread */
 static void balance_teams(void);
 static void join_team_apply(void);
+static void spectator_name_apply(void);
 void h2_server_frame(void)
 {
     if (s_on != 1) return;   /* h2_server_init (co-op setup) set it up */
@@ -1169,6 +1175,7 @@ void h2_server_frame(void)
         srv_log("bot difficulty %s, from %s (the bots in a match draw their level again now)\n", v,
                 h2_bot_difficulty_file() ? h2_bot_difficulty_file() : "the setting");
     }
+    spectator_name_apply();
     if (s_want_start && !s_start_done && s_in_lobby) {
         do_start();
         InterlockedExchange(&s_start_t, (LONG)(GetTickCount() | 1));
@@ -1198,6 +1205,37 @@ void h2_server_frame(void)
         } else { in_match_t = 0; counted = 0; }
     }
     web_frame();
+}
+
+/* ---- spectator_name (2026-12-28): the System Link game list shows the name the session was made with, the server's
+ * profile ([server] name). The players in the lobby and the match see the name in the local player's own properties
+ * (0x4DA13C, below: the game sends them to the session every ~2 s). So once the session is up, the server's own
+ * player is given spectator_name there while it is a spectator, and name again when a playlist entry makes it a bot.
+ * Not before the session is up: the session would be made with it, and the game list would show it too. ---- */
+static void spectator_name_apply(void)
+{
+    static DWORD t;
+    static char said[20];
+    uint32_t s = MEM32(0x535F34), u = 0x4DA13C;
+    char want[20], have[20];
+    int k;
+    DWORD now = GetTickCount();
+    if (!s_spec_name[0] || s_join || now - t < 500) return;
+    t = now;
+    if (!s || !MEM32(s + 0x741C) || !MEM16(u)) return;   /* no session yet, or no profile signed in */
+    if (s_spectator) snprintf(want, sizeof want, "%s", s_spec_name);
+    else srv_name_get("name", want, sizeof want);
+    if (!want[0]) return;
+    wide_to_ascii(u, 16, have, sizeof have);
+    if (strcmp(have, want)) {
+        for (k = 0; k < 15 && want[k]; k++) MEM16(u + k * 2) = (uint16_t)(unsigned char)want[k];
+        for (; k < 16; k++) MEM16(u + k * 2) = 0;
+    }
+    if (strcmp(said, want)) {
+        snprintf(said, sizeof said, "%s", want);
+        srv_log("names: the server's own player is \"%s\" in the lobby and the match%s\n", want,
+                s_spectator ? " (spectator_name; the game list keeps name)" : "");
+    }
 }
 
 /* ---- teams (2026-12-19): in a team game the lobby put every player on red, so the bots had nobody to fight.
