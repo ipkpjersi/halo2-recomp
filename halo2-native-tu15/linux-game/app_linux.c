@@ -19,6 +19,8 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <sys/mman.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -440,6 +442,25 @@ static void vpad_start(void)
     pthread_create(&t, NULL, vpad_thread, (void *)path);
 }
 
+/* The program's own code, read into memory at the start, as main.c does on Windows (2026-12-29): on a hard disk the
+ * game stood still for seconds while its functions came in part by part, each at its first call. */
+extern char __executable_start, etext;
+static void *code_read_ahead(void *arg)
+{
+    const size_t page = 4096;
+    char *at = (char *)((uintptr_t)&__executable_start & ~(uintptr_t)(page - 1)), *end = &etext;
+    struct timespec a, b;
+    unsigned sum = 0;
+    const volatile char *p;
+    (void)arg;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    madvise(at, (size_t)(end - at), MADV_WILLNEED);
+    for (p = at; p < end; p += page) sum += (unsigned char)*p;
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    fprintf(stderr, "[CODE] %u MB of program code read ahead in %ld ms%s\n", (unsigned)((size_t)(end - at) >> 20),
+            (long)((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000), sum ? "" : " (empty)");
+    return NULL;
+}
 int main(int argc, char **argv)
 {
     char dir[4096];
@@ -466,6 +487,7 @@ int main(int argc, char **argv)
      * files from the disc images, progress as [SETUP] lines), both in server_main.c */
     if (argc >= 2 && (!strcmp(argv[1], "-dialog") || !strcmp(argv[1], "-setup") || !strcmp(argv[1], "--setup")))
         return h2_game_main(argc, argv);
+    if (!pthread_create(&t, NULL, code_read_ahead, NULL)) pthread_detach(t);   /* before the shaders and maps want the disk */
     read_env_txt(dir);
     {   /* this install's own System Link MAC, kept in data/net_mac.txt when there is no console EEPROM (toolkit
          * nvnet.c xbox_ConsoleMac; RECOMP_XBOX_MAC in env.txt still wins) */

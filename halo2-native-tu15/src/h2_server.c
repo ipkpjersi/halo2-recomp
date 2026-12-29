@@ -986,7 +986,7 @@ void h2_server_profiles_apply(void)
 }
 
 /* ---- pad 0 presses (chained in front of any other filter, e.g. the bots') ---- */
-typedef struct { uint8_t dig, ana; DWORD from, to; } SrvPress;
+typedef struct { uint8_t dig, ana; DWORD from, to; uint8_t pad; } SrvPress;
 static SrvPress s_press[8];
 static volatile LONG s_press_n;
 static void (*s_prev_filter)(int pad, uint8_t *report);
@@ -999,27 +999,28 @@ static void (*s_prev_filter)(int pad, uint8_t *report);
  * it was done, which could wipe a press added at that moment (main menu moves went missing, 2026-12-07). Each press
  * is held 160 ms: 90 ms ones were missed in slow frames while the menu loads. */
 static SRWLOCK s_press_lock = SRWLOCK_INIT;
-static void press(uint8_t dig, uint8_t ana, DWORD delay_ms)
+static void press_on(int pad, uint8_t dig, uint8_t ana, DWORD delay_ms)      /* pad 1-3: this PC's bots */
 {
     DWORD now = GetTickCount(), at = now + delay_ms;
     LONG i, n = 0;
     AcquireSRWLockExclusive(&s_press_lock);
     for (i = 0; i < s_press_n; i++)               /* drop the finished ones */
         if ((LONG)(now - s_press[i].to) < 0) s_press[n++] = s_press[i];
-    if (n < 8) { s_press[n].dig = dig; s_press[n].ana = ana; s_press[n].from = at; s_press[n].to = at + 160; n++; }
+    if (n < 8) { s_press[n].dig = dig; s_press[n].ana = ana; s_press[n].pad = (uint8_t)pad; s_press[n].from = at; s_press[n].to = at + 160; n++; }
     s_press_n = n;
     ReleaseSRWLockExclusive(&s_press_lock);
 }
+static void press(uint8_t dig, uint8_t ana, DWORD delay_ms) { press_on(0, dig, ana, delay_ms); }
 static void srv_filter(int pad, uint8_t *out)
 {
     if (s_prev_filter) s_prev_filter(pad, out);
-    if (pad == 0 && s_press_n) {
+    if (s_press_n) {
         DWORD now = GetTickCount();
         LONG i;
         AcquireSRWLockShared(&s_press_lock);
         for (i = 0; i < s_press_n; i++) {
             SrvPress *p = &s_press[i];
-            if ((LONG)(now - p->from) >= 0 && (LONG)(now - p->to) < 0) {
+            if (p->pad == pad && (LONG)(now - p->from) >= 0 && (LONG)(now - p->to) < 0) {
                 int j;
                 out[2] |= p->dig;
                 for (j = 0; j < 8; j++) if (p->ana & (1u << j)) out[4 + j] = 0xFF;
@@ -1232,15 +1233,14 @@ static void trace_player(void)
 
 /* the network update, every frame on the game thread */
 static void balance_teams(void);
-static void join_team_apply(void);
 static void host_name_apply(void);
+static void join_team_apply(void);
 void h2_server_frame(void)
 {
     if (s_on != 1) return;   /* h2_server_init (co-op setup) set it up */
     if (s_trace_player) trace_player();
     if (s_want_setup && !s_setup_done && s_in_lobby) { do_setup(); InterlockedExchange(&s_setup_done, 1); }
     if (s_in_lobby) balance_teams();
-    if (s_in_lobby && s_join) join_team_apply();
     h2_bot_difficulty_follow(0);
     if (g_h2_bot_difficulty != s_ini_diff) {   /* from the shared file (the game's menu, another server, the launcher) */
         char v[64];
@@ -1251,6 +1251,7 @@ void h2_server_frame(void)
                 h2_bot_difficulty_file() ? h2_bot_difficulty_file() : "the setting");
     }
     host_name_apply();
+    if (s_in_lobby && s_join) join_team_apply();
     if (s_want_start && !s_start_done && s_in_lobby) {
         do_start();
         InterlockedExchange(&s_start_t, (LONG)(GetTickCount() | 1));
@@ -1369,47 +1370,6 @@ static void balance_teams(void)
     }
 }
 
-/* H2_HOST_LOBBY_FILE (2026-12-28) names a file through which a host and a server that joins it from the same PC (the
- * bot filler) agree on when to join: the host writes "starting" at its start and "open" once its lobby is open, and
- * a server with join=1 presses Down, A on System Link's game list only once it says open. Both servers started
- * together, the filler reached the game list before the host's lobby was open: Down did nothing on the empty list,
- * A was Create New Game, and it sat in a lobby of its own. Without the variable (or the file) nothing waits. */
-static const char *host_lobby_file(void)
-{
-    const char *e = getenv("H2_HOST_LOBBY_FILE");
-    return e && *e ? e : NULL;
-}
-static void host_lobby_say(const char *what)
-{
-    const char *path = host_lobby_file();
-    char tmp[MAX_PATH + 32];
-    FILE *f;
-    if (!path) return;
-    snprintf(tmp, sizeof tmp, "%s.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
-    if ((f = fopen(tmp, "w")) == NULL) return;
-    fprintf(f, "%s\n", what);
-    if (fclose(f) != 0 || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
-}
-/* join=1: 1 once the host's lobby has been open for 6 s (or there is nothing to wait for), read at most once a second */
-static int host_lobby_open(DWORD now)
-{
-    static DWORD read_at, open_at;
-    static int open, told;
-    const char *path = host_lobby_file();
-    if (!path) return 1;
-    if (!open && (!read_at || now - read_at >= 1000)) {
-        char line[32] = "";
-        FILE *f = fopen(path, "r");
-        read_at = now | 1;
-        if (!f) return 1;   /* no host on this PC writes it */
-        if (!fgets(line, sizeof line, f)) line[0] = 0;
-        fclose(f);
-        if (!strncmp(line, "open", 4)) { open = 1; open_at = now; srv_log("join: the host's lobby is open (%s)\n", path); }
-        else if (!told) { told = 1; srv_log("join: waiting for the host's lobby to open (%s)\n", path); }
-    }
-    return open && now - open_at >= 6000;
-}
-
 /* join=1 with join_team=red|blue (2026-12-28): this PC's players (its bots, and its own player) ask for that team, the
  * same byte a person's own team choice sets (see above). Joined players start on red and the host evens out only
  * its own bots, so a PC that joins with four bots and join_team=blue makes 4v4 against one person plus the host's
@@ -1441,6 +1401,16 @@ static uint32_t lobby_players(void)
     if (!s) return 0;
     if (MEM32(s + 0x741C) == 0) return 0;
     return MEM32(s + 0x1118);
+}
+/* games in System Link's list now (the search: slots 0x4E5790, entries 0x4E5794, 0x784 bytes, used +0; a host that has
+ * said nothing for 2 s is taken out by the game) */
+static int games_listed(void)
+{
+    uint32_t i, n = MEM32(0x4E5790), list = MEM32(0x4E5794);
+    int k = 0;
+    if (!MEM8(0x4E5780) || !list || n > 256) return 0;
+    for (i = 0; i < n; i++) k += MEM8(list + i * 0x784) != 0;
+    return k;
 }
 /* players on this PC: the server's own and its bots (local players with a profile, 0x56B000) */
 static uint32_t local_players(void)
@@ -1621,9 +1591,10 @@ static DWORD WINAPI srv_thread(void *arg)
      * (Unraid server up 33 days, 2026-12-08). */
     DWORD screen_since = GetTickCount(), last_press = screen_since, enough_since = 0, last_status = screen_since - 60001;
     int cursor = 0;            /* main menu: 0 Campaign, 1 Xbox Live, 2 Split Screen, 3 System Link, 4 Settings */
+    int join_in = 0, join_wait = 0;   /* join=1: with players from other PCs; waiting for a game in the list */
+    DWORD alone_t = 0;
+    int join_left = 0;                 /* the host went away: this PC's players are leaving its lobby */
     int matches = 0, ever_lobby = 0, on_boxes = 0;   /* on_boxes: on the four boxes (a bot's profile list may be over them) */
-    int join_own = 0;                                /* join=1: said that its lobby is its own (case 14) */
-    int said_open = 0;                               /* H2_HOST_LOBBY_FILE says open (the first lobby) */
     /* the server's own profile (names above). The profile list starts on the profile the game remembers for pad 0
      * (data\Cache\preferences.dat); with none remembered (the frame moves the file aside when it remembers another one)
      * it starts on Create New Profile, whose A opens the name keyboard (167): then B and, next time, Down (pick) before
@@ -1676,7 +1647,6 @@ static DWORD WINAPI srv_thread(void *arg)
         }
     }
     Sleep(3000);
-    if (!s_join) host_lobby_say("starting");
     srv_log("server on: %d playlist entries, min_players %d, start_delay %d s, countdown %d s, host %s, bots %d\n",
             s_list_n, s_min_players, s_start_delay, s_countdown, s_host_default, s_bots);
     for (;;) {
@@ -1708,8 +1678,6 @@ static DWORD WINAPI srv_thread(void *arg)
                 /* join=1: in someone's lobby. The host sets the game up; this PC's own player is a bot with bots=4 */
                 if (!ever_lobby) {
                     set_host(s_bots >= 4 ? "bot" : "off");
-                    srv_log("join: in the host's lobby (%u player(s)); my own player is %s\n", lobby_players(),
-                            s_bots >= 4 ? "a bot" : "idle");
                 }
                 ever_lobby = 1;
             } else if (id == 14 && !lobby_add && !s_join && (prev == 13 || s_start_done || ever_lobby)) {
@@ -1731,7 +1699,6 @@ static DWORD WINAPI srv_thread(void *arg)
         }
         InterlockedExchange(&s_in_lobby, cur == 14);
         s_cur_screen = cur; s_matches = matches;
-        if (!s_join && cur == 14 && !said_open) { host_lobby_say("open"); said_open = 1; }   /* H2_HOST_LOBBY_FILE */
         if (s_cmd_goto >= 0) {
             LONG want = InterlockedExchange(&s_cmd_goto, -1);
             vote_off("a map was chosen by hand");
@@ -1898,22 +1865,38 @@ static DWORD WINAPI srv_thread(void *arg)
                 }
                 break;
             case 13:                                                                             /* Create New Game */
-                /* join=1 with H2_HOST_LOBBY_FILE: not before the host's lobby is open (the game list would be empty,
-                 * and A on it is Create New Game), then 6 s for the list to show the host's game */
-                if (s_join && on > 2000 && !host_lobby_open(now)) { last_press = now + 1000; break; }
-                if (on > 2000) { 
+                /* join=1: A on an empty list is Create New Game, so a server started before its host sat in a lobby of
+                 * its own for good (PR #82). Wait here until the list has a game. */
+                if (join_left) {                                  /* first the bots again, who left with it */
+                    if (on > 2000) { join_left = join_in = 0; press(0, B_B, 0); last_press = now + 4000; }
+                    break;
+                }
+                if (s_join && !games_listed()) {
+                    if (on > 3000 && !join_wait) { join_wait = 1; srv_log("join: no game listed yet: waiting for a host\n"); }
+                    break;
+                }
+                if (on > 2000) {
                     /* join=1: the first game listed under Create New Game instead */
-                    if (s_join) { press(D_DOWN, 0, 0); press(0, B_A, 1500); srv_log("join: Down, A (the first game listed)\n"); last_press = now + 15000; }
+                    if (s_join) { press(D_DOWN, 0, 0); press(0, B_A, 1500); join_wait = 0; srv_log("join: Down, A (the first game listed)\n"); last_press = now + 15000; }
                     else { press(0, B_A, 0); last_press = now + 5000; }
                 }
                 break;
             case 14:
-                /* join=1: a lobby with no player from another PC is this PC's own game: A was Create New Game on an
-                 * empty game list. Said once; H2_HOST_LOBBY_FILE (above) keeps it from happening */
-                if (s_join && on > 5000 && !join_own && lobby_players() <= local_players()) {
-                    srv_log("join: this lobby has only this PC's players: the host's game was not listed when A was "
-                            "pressed (start the host first, or give both H2_HOST_LOBBY_FILE)\n");
-                    join_own = 1;
+                if (s_join && lobby_players() > local_players()) {
+                    if (!join_in)
+                        srv_log("join: in the host's lobby (%u player(s)); my own player is %s\n", lobby_players(),
+                                s_bots >= 4 ? "a bot" : "idle");
+                    join_in = 1; join_left = 0; alone_t = now;
+                } else if (s_join && join_in && on > 10000 && now - alone_t > 10000) {   /* on: not the moment a match ends */
+                    /* the host is gone and left this PC the lobby: everyone here backs out of it (B takes out the
+                     * player who pressed it; the last one is asked), and it waits at the list for a host again */
+                    if (!join_left) srv_log("join: the host is gone: leaving its lobby\n");
+                    join_left = 1;
+                    if (local_players() > 1) {
+                        int k;
+                        for (k = 1; k < 4; k++) press_on(k, 0, B_B, (DWORD)(k - 1) * 1200);
+                    } else press(0, B_B, 0);
+                    last_press = now + 5000;
                 }
                 break;
             default:
@@ -1936,6 +1919,10 @@ static DWORD WINAPI srv_thread(void *arg)
                     press(0, B_B, 0); last_press = now + 4000;
                     srv_log("names: Create New Profile was selected: back, then %d down\n", pick);
                     cur = 10; prev = -1; screen_since = now + 3000;
+                    break;
+                }
+                if (join_left && cur == 7) {                       /* "leave this game lobby?" stands on Cancel */
+                    if (on > 1500) { press(D_UP, 0, 0); press(0, B_A, 1200); last_press = now + 5000; }
                     break;
                 }
                 /* before the first lobby, a screen the walk opened by mistake: back out after 20 s */
