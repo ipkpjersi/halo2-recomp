@@ -1916,6 +1916,22 @@ static void draw_build(HDC hdc, int w, int h, RECT *box)
     ui_fonts_free(&f);
 }
 
+/* Under Wine (Proton) with the game fullscreen, the game's picture showing through the menu flickered (in a match
+ * the game keeps running under it; windowed it did not, 2026-12-28): then every overlay is drawn fully opaque. */
+static int overlay_opaque(void)
+{
+    static int wine = -1;
+    HWND top = s_game ? GetAncestor(s_game, GA_ROOT) : NULL;
+    MONITORINFO mi;
+    RECT wr;
+    if (wine < 0) wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+    if (!wine || !top || !GetWindowRect(top, &wr)) return 0;
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoA(MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST), &mi)) return 0;
+    return wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top && wr.right >= mi.rcMonitor.right &&
+           wr.bottom >= mi.rcMonitor.bottom;
+}
+
 static void paint(void)
 {
     RECT cr;
@@ -1936,11 +1952,11 @@ static void paint(void)
     hdc = GetDC(s_hwnd);
     mem = CreateCompatibleDC(hdc);
     if (s_mode == MODE_QUIT || s_mode == MODE_BUILD || s_mode == MODE_VOTE) {
-        /* Per-pixel alpha: the panel solid, the game around it dimmed. */
+        /* Per-pixel alpha: the panel solid, the game around it dimmed (black, when overlay_opaque). */
         BITMAPINFO bi;
         unsigned int *px = NULL;
         RECT box;
-        int x, y;
+        int x, y, opaque = overlay_opaque();
         memset(&bi, 0, sizeof bi);
         bi.bmiHeader.biSize = sizeof bi.bmiHeader;
         bi.bmiHeader.biWidth = w;
@@ -1971,7 +1987,7 @@ static void paint(void)
                 if (*p && x >= box.left && x < box.right && y >= box.top && y < box.bottom)
                     *p |= 0xFF000000u;          /* GDI leaves alpha at 0 */
                 else
-                    *p = 0xA0000000u;           /* black at 63% */
+                    *p = opaque ? 0xFF000000u : 0xA0000000u;   /* black at 63% (opaque: overlay_opaque) */
             }
         size.cx = w;
         size.cy = h;
@@ -2026,12 +2042,7 @@ static void paint(void)
     { RECT wr; GetWindowRect(s_hwnd, &wr); dst.x = wr.left; dst.y = wr.top; }
     memset(&blend, 0, sizeof blend);
     blend.BlendOp = AC_SRC_OVER;
-    {   /* under Wine (Proton) fully opaque (2026-12-28): with the game fullscreen there, the game's picture showing
-         * through the menu flickered (in a match the game keeps running under it); windowed it did not */
-        static int wine = -1;
-        if (wine < 0) wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
-        blend.SourceConstantAlpha = video_playing() || wine ? 255 : 242;
-    }
+    blend.SourceConstantAlpha = video_playing() || overlay_opaque() ? 255 : 242;
     blend.AlphaFormat = AC_SRC_ALPHA;           /* the pixels' alpha (all opaque) times the constant */
     UpdateLayeredWindow(s_hwnd, hdc, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA);
     SelectObject(mem, old);
