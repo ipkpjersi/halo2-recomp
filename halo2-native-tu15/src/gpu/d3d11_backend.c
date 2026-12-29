@@ -617,12 +617,55 @@ static void stats_flip(void)
 
 #define SHADER_COMPILE_FLAGS D3DCOMPILE_OPTIMIZATION_LEVEL3
 
+/* D3DCompile, past what the HLSL compiler of Wine (Proton) lacks or gets wrong. There every combiner shader failed and
+ * was compiled again at each draw: 0.5 fps from the title screen on under Proton 10 (2026-12-29). Under Wine the text
+ * - gets its own isfinite,
+ * - loses the depth copy's size check: a RWTexture2D has no GetDimensions there (Direct3D drops writes outside it),
+ * - has the geometry shader work on a copy of its triangle: one that writes to its input array had all three corners in
+ *   one register, so every triangle was a point and the screen stayed grey.
+ * Windows compiles the text as it is, and the shader cache's keys are made from the text as it is everywhere. */
+static HRESULT compile_hlsl(const char *src, size_t len, const char *name, const char *entry, const char *target,
+                            ID3DBlob **out, ID3DBlob **err)
+{
+    static const char own[] =
+        "bool h2finite(float x) { return (asuint(x) & 0x7F800000u) != 0x7F800000u; }\n"
+        "bool4 h2finite(float4 x) { return (asuint(x) & 0x7F800000u) != 0x7F800000u; }\n";
+    static const char *const swap[][2] = {
+        { "isfinite(", "h2finite(" },
+        { "packed_tex.GetDimensions(w, h);", "w = 65536u; h = 65536u;" },
+        { "gs_main(triangle VSOut v[3], inout TriangleStream<VSOut> s) {",
+          "gs_main(triangle VSOut in3[3], inout TriangleStream<VSOut> s) {"
+          " VSOut v[3]; v[0] = in3[0]; v[1] = in3[1]; v[2] = in3[2];" },
+    };
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    HRESULT hr;
+    char *text, *p;
+    size_t n = sizeof own - 1 + len, cap = n + 1024;
+    int i;
+
+    if (!ntdll || !GetProcAddress(ntdll, "wine_get_version") || !(text = (char *)malloc(cap)))
+        return D3DCompile(src, len, name, NULL, NULL, entry, target, SHADER_COMPILE_FLAGS, 0, out, err);
+    memcpy(text, own, sizeof own - 1);
+    memcpy(text + sizeof own - 1, src, len);
+    text[n] = 0;
+    for (i = 0; i < (int)(sizeof swap / sizeof swap[0]); i++) {
+        size_t from = strlen(swap[i][0]), to = strlen(swap[i][1]);
+        for (p = text + sizeof own - 1; (p = strstr(p, swap[i][0])) != NULL && n + to < cap + from; p += to) {
+            memmove(p + to, p + from, n + 1 - (size_t)(p - text) - from);
+            memcpy(p, swap[i][1], to);
+            n = n + to - from;
+        }
+    }
+    hr = D3DCompile(text, n, name, NULL, NULL, entry, target, SHADER_COMPILE_FLAGS, 0, out, err);
+    free(text);
+    return hr;
+}
+
 static int compile(const char *src, size_t len, const char *name, const char *entry,
                    const char *target, ID3DBlob **out)
 {
     ID3DBlob *err = NULL;
-    HRESULT hr = D3DCompile(src, len, name, NULL, NULL, entry, target,
-                            SHADER_COMPILE_FLAGS, 0, out, &err);
+    HRESULT hr = compile_hlsl(src, len, name, entry, target, out, &err);
     if (FAILED(hr)) {
         fprintf(stderr, "[GPU-D3D11] shader %s/%s failed: %s\n", name, entry,
                 err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "?");
@@ -837,8 +880,7 @@ static DWORD WINAPI rc_prebuild_worker(LPVOID arg)
             InterlockedIncrement(&s_pre_done_keys);
             continue;
         }
-        if (SUCCEEDED(D3DCompile(src, len, name, NULL, NULL, entry, target,
-                                 SHADER_COMPILE_FLAGS, 0, &blob, &err)) && blob) {
+        if (SUCCEEDED(compile_hlsl(src, len, name, entry, target, &blob, &err)) && blob) {
             gpu_pscache_store(src, len, name, entry, target, SHADER_COMPILE_FLAGS,
                               ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob));
             InterlockedIncrement(&s_pre_built);

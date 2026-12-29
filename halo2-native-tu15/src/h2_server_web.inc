@@ -1167,6 +1167,7 @@ static void api_state(Sb *b)
         sb_s(b, ",\"name\":"); sb_j(b, nm);
         wide_to_ascii(0x51DB4Cu, 16, nm, sizeof nm);
         sb_s(b, ",\"name_now\":"); sb_j(b, nm);
+        sb_f(b, ",\"name_bot\":%d", s_host_bot_named);   /* the server's own player has a bot's name; the list shows name */
         sb_s(b, ",\"bot_names\":[");
         for (k = 1; k <= 3; k++) {
             snprintf(key, sizeof key, "bot%d", k);

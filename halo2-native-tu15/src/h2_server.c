@@ -152,7 +152,8 @@ static void srv_log(const char *fmt, ...)
     GetLocalTime(&t);
     o = snprintf(line, sizeof line, "%02u:%02u:%02u ", t.wHour, t.wMinute, t.wSecond);
     va_start(ap, fmt);
-    vsnprintf(line + o, sizeof line - o, fmt, ap);
+    if (vsnprintf(line + o, sizeof line - o, fmt, ap) >= (int)sizeof line - o)
+        line[sizeof line - 2] = '\n';            /* a cut line keeps its end */
     va_end(ap);
     fprintf(stderr, "[SERVER] %s", line + o);
     EnterCriticalSection(&s_log_cs);
@@ -716,6 +717,7 @@ static void host_bot_name(char *out, int n)
 }
 /* The server's own profile's name: a bot's name when that player is a bot (host_bot_name), else name. A joining
  * server's is name. The game list shows name all the same (host_name_apply). */
+static int s_host_bot_named;   /* 1: this run's server player has a bot's name, and the list shows name (host_name_apply) */
 static void srv_profile_name_get(char *out, int n)
 {
     if (GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN")) { srv_name_get("name", out, n); return; }
@@ -1303,6 +1305,7 @@ static void host_name_apply(void)
         srv_profile_name_get(me, sizeof me);
         srv_name_get("name", nm, sizeof nm);
         me_got = me[0] && strcmp(me, nm) ? 1 : -1;
+        s_host_bot_named = me_got > 0;
     }
     if (me_got < 0) return;
     if (!s || !MEM32(s + 0x741C)) return;   /* no session yet */
