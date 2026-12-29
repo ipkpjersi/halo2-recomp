@@ -115,7 +115,11 @@ void h2_release_startup(void)
 #ifdef H2_ISSUE6_TRACE
     GetModuleFileNameA(NULL, q, sizeof q);          /* a relaunch of the game stays in this build */
 #endif
+#ifdef H2_DOWNLOADER    /* its New Account asks for the console's dashboard (no name): back to the game, as on Linux */
+    snprintf(map, sizeof map, "downloader.xbe=%s;default.xbe=%s;=%s", p, q, q);
+#else
     snprintf(map, sizeof map, "downloader.xbe=%s;default.xbe=%s", p, q);
+#endif
     set_default("RECOMP_LAUNCH_MAP", map);
 
     /* The console identity, when config.exe's XBOX LIVE tab has saved a verified one. The

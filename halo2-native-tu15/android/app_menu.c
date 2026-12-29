@@ -585,6 +585,9 @@ static int game_may_pause(void)
     const volatile uint8_t *m = (const volatile uint8_t *)g_xbox_mem_offset;
     uint32_t opt;
     int i, local = 0;
+#ifdef H2_DOWNLOADER
+    return 0;                           /* the content downloader: other code at these addresses */
+#endif
     if (!m) return 0;
     opt = *(const volatile uint32_t *)(m + 0x4F3218u);
     /* the game's options live in the Xbox's contiguous memory (0x82D486E0 on Linux, 2026-12-14): the window at

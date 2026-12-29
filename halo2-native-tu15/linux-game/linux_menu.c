@@ -1509,6 +1509,9 @@ static int campaign_can_save(void)
 {
     const volatile uint8_t *m = (const volatile uint8_t *)g_xbox_mem_offset;
     uint32_t opt;
+#ifdef H2_DOWNLOADER
+    return 0;                           /* the content downloader: no campaign, other code at these addresses */
+#endif
     if (!m) return 0;
     opt = *(const volatile uint32_t *)(m + 0x4F3218u);
     if (!((opt >= 0x10000u && opt < 0x8000000u) || (opt >= 0x80000000u && opt < 0x88000000u))) return 0;

@@ -194,7 +194,17 @@ int app_linux_fullscreen(int set)
  * files also closes the runtime's keep-alive pipe, which unmounts the image this program runs from (e6440,
  * 2026-12-16: the game closed and never came back). Unpacked (RecompLauncher, --appimage-extract): this program. */
 static char **s_argv;
-static void restart_exec(void)
+/* The content downloader (Main menu > Content Download): the disc's Downloader.xbe is a program of its own,
+ * halo2_downloader beside halo2 (H2_DOWNLOADER, linux-game/CMakeLists.txt), started in this process as the language
+ * restart is; it comes back to the game the same way. From the AppImage, AppRun reads H2_PROGRAM. */
+#ifdef H2_DOWNLOADER
+#define H2_OTHER_XBE  "default.xbe"
+#define H2_OTHER_PROG "halo2"
+#else
+#define H2_OTHER_XBE  "downloader.xbe"
+#define H2_OTHER_PROG "halo2_downloader"
+#endif
+static void restart_exec(const char *prog)      /* prog: another program beside this one; NULL: this one */
 {
     extern int h2_diag_orig_fd(void);
     int fd = h2_diag_orig_fd(), keep[1024], n = 0, i, argc = 0;
@@ -205,6 +215,16 @@ static void restart_exec(void)
     struct dirent *de;
     sl = readlink("/proc/self/exe", self, sizeof self - 1);     /* before the mount can go */
     self[sl > 0 ? sl : 0] = 0;
+    if (prog && strrchr(self, '/')) {
+        char *b = strrchr(self, '/') + 1;
+        snprintf(b, sizeof self - (size_t)(b - self), "%s", prog);
+        setenv("H2_PROGRAM", prog, 1);
+        /* what the downloader sets for itself (server_main.c), and the game its own way: each start chooses anew */
+        unsetenv("RECOMP_USB_PLUG");
+        unsetenv("RECOMP_USB_PADS");
+        unsetenv("RECOMP_USB_XBLC");
+        unsetenv("H2_NO_SHADER_BUILD");
+    }
     while (s_argv && s_argv[argc]) argc++;
     av = calloc((size_t)argc + 2, sizeof *av);
     if (!av) return;
@@ -228,10 +248,40 @@ static void restart_exec(void)
         fprintf(stderr, "[APP] restart: %s: %s\n", img, strerror(errno));
     }
     if (self[0]) {
-        av[0] = s_argv && s_argv[0] ? s_argv[0] : self;
+        av[0] = !prog && s_argv && s_argv[0] ? s_argv[0] : self;
         execv(self, av);
         fprintf(stderr, "[APP] restart: %s: %s\n", self, strerror(errno));
     }
+}
+
+static const char *volatile s_launch;           /* the program to go on as (xbox_LaunchImage), done on SDL's thread */
+
+/* The game starts another Xbox image (toolkit kernel_bridge.c launch_handoff, the launch data already saved): 0 when
+ * there is no program for it. The window's thread does it: closing the display's connection under its event loop
+ * would end the process. */
+int xbox_LaunchImage(const char *file)
+{
+    char p[4096], *b;
+    ssize_t n;
+#ifdef H2_DOWNLOADER
+    if (!*file) {       /* the dashboard (its answer to "no Xbox Live account"): there is none, back to the game */
+        const char *dir = getenv("RECOMP_LAUNCH_DIR");
+        snprintf(p, sizeof p, "%s/LaunchData.bin", dir && *dir ? dir : "data");
+        remove(p);
+        file = H2_OTHER_XBE;
+    }
+#endif
+    if (strcasecmp(file, H2_OTHER_XBE)) return 0;
+    n = readlink("/proc/self/exe", p, sizeof p - 1);
+    p[n > 0 ? n : 0] = 0;
+    if ((b = strrchr(p, '/')) == NULL) return 0;
+    snprintf(b + 1, sizeof p - (size_t)(b + 1 - p), "%s", H2_OTHER_PROG);
+    if (access(p, X_OK) != 0) {
+        fprintf(stderr, "[APP] %s is missing\n", p);
+        return 0;
+    }
+    s_launch = H2_OTHER_PROG;
+    for (;;) SDL_Delay(1000);
 }
 
 static void quit_now(void)
@@ -246,12 +296,18 @@ static void quit_now(void)
     nvlink_close();
     xbox_PathQuitCleanup();
     fflush(NULL);
+    if (s_launch) {
+        fprintf(stderr, "[APP] going on as %s\n", s_launch);
+        fflush(NULL);
+        restart_exec(s_launch);
+        _exit(1);
+    }
     {
         extern int linux_menu_restart_wanted(void);
         if (linux_menu_restart_wanted()) {
             fprintf(stderr, "[APP] restarting (new language)\n");
             fflush(NULL);
-            restart_exec();
+            restart_exec(NULL);
         }
     }
     _exit(0);
@@ -483,6 +539,7 @@ int main(int argc, char **argv)
         linux_input_flush();            /* keys held back on a Steam Deck (linux_mouse.c) */
         got = SDL_WaitEventTimeout(&e, linux_input_wait_ms(50));
         linux_mouse_tick(s_window);
+        if (s_launch) quit_now();
         if (!got) continue;
         if (linux_input_filter(&e)) continue;
         if (linux_menu_event(&e)) continue;

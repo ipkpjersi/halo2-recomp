@@ -760,6 +760,9 @@ static int game_path(uint32_t va, char *out, size_t cap)
 int h2_game_in_map(void)
 {
     char cur[128];
+#ifdef H2_DOWNLOADER
+    return 0;           /* the content downloader: other code at the game's addresses */
+#endif
     return game_path(GAME_SCENARIO, cur, sizeof cur) && !strstr(cur, "mainmenu");
 }
 

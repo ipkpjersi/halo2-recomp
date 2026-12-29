@@ -56,7 +56,7 @@ final class SettingsMenu extends Dialog {
         { "fov", "center_crosshair", "motion_blur", "cutscene_fill", "language", "voice_pack", "add_maps", "bot" },
         { "button_prompts", "touch_controls", "touch_layout", "touch_opacity", "touch_size", "touch_look", "touch_double_tap",
           "gyro_aim", "gyro_sens", "gyro_invert_x", "gyro_invert_y" },
-        { "public_server", "server_address" },
+        { "public_server", "server_address", "xbox_live" },
         { "mic_mode", "mic_volume", "mic_auto", "mic_noise", "mic_echo" },
     };
     private static int sPage;                   /* the page last open, while the game runs */
@@ -266,6 +266,9 @@ final class SettingsMenu extends Dialog {
         addAction("server_address", "Server address",
                 "Games on this Wi-Fi are found by themselves, and over Tailscale once a PC or server in your "
                 + "tailnet runs the game. To reach one directly, choose this and type its address (100.x.y.z) or name.");
+        if (!(mAct instanceof DownloadActivity)) addAction("xbox_live", "Xbox Live",
+                "Your own console's identity and Insignia account, to play over Xbox Live and for Content Download. Halo 2 closes "
+                + "to open this page.");
         addAction("voice_pack", "Voice packs",
                 "The campaign's voices in another language, from your own Halo 2 disc of that region (its .iso; about "
                 + "3.5 GB each). The Language setting then uses them.");
@@ -538,6 +541,8 @@ final class SettingsMenu extends Dialog {
             try { have = MapsActivity.installed(MainActivity.nativeInstallDir()).size(); } catch (Throwable t) { }
             return have + " / " + MapsActivity.count();
         }
+        if (r.key.equals("xbox_live"))
+            return tr(new java.io.File(MainActivity.nativeInstallDir(), "data/Identity/titlekeys.bin").isFile() ? "Set up" : "Not set up");
         if (r.key.equals("texture_pack"))
             return mPackAsk ? tr("Tap again to stop") : TexturePackJob.status();
         if (r.key.equals("server_address")) {
@@ -592,6 +597,7 @@ final class SettingsMenu extends Dialog {
         else if (r.key.equals("touch_layout")) { dismiss(); mAct.openEditor(); }
         else if (r.key.equals("voice_pack")) { dismiss(); mAct.openVoices(); }
         else if (r.key.equals("add_maps")) { dismiss(); mAct.openMaps(); }
+        else if (r.key.equals("xbox_live")) { dismiss(); mAct.openIdentity(); }
         else if (r.key.equals("texture_pack")) {
             if (TexturePackJob.state == TexturePackJob.RUNNING) {
                 if (!mPackAsk) { mPackAsk = true; return; }

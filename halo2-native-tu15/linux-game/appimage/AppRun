@@ -121,6 +121,8 @@ if [ "$MODE" != setup ] && [ -f "$DIR/game_files/default.xbe" ]; then
             sed -i "s|^Exec=\".*\"|Exec=\"$X\"|" "$e" 2>/dev/null
         fi
     done
+    # the content downloader (app_linux.c, Main menu > Content Download): this AppImage started again as it
+    [ "$H2_PROGRAM" = halo2_downloader ] && [ -x "$BIN/halo2_downloader" ] && exec "$BIN/halo2_downloader" "$@"
     exec "$BIN/halo2" "$@"
 fi
 if [ "$MODE" = play ]; then

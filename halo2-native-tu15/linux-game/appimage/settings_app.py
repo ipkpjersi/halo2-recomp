@@ -1190,6 +1190,11 @@ class App:
         return True
 
     def save_and_close(self):
+        if self.identity and self.identity.unsaved():   # this SAVE closes the window: keep the identity too
+            result = self.identity.save()
+            self.live_said(result)
+            if not result:
+                return
         if self.save():
             if self.job:
                 self.status = self.t('Saved.')

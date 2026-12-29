@@ -1033,7 +1033,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
                         load_all(1);
                         snprintf(s_status, sizeof s_status, "Defaults restored. Save to keep them.");
                     } else if (i == B_SAVE) {
-                        if (ok_to_close(h) && save_all(h)) DestroyWindow(h);
+                        if (!ok_to_close(h)) return 0;
+                        if (id_unsaved()) id_save();        /* this SAVE closes the window: keep the identity too */
+                        if (!id_unsaved() && save_all(h)) DestroyWindow(h);
                         return 0;
                     } else {
                         if (ok_to_close(h)) DestroyWindow(h);
