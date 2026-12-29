@@ -333,10 +333,8 @@ static const SrvIniKey s_ini_keys[] = {
     { "server", "min_players", "1", "Players from other machines needed before a match starts (1-15)." },
     { "server", "start_delay", "15", "Seconds in the lobby, once enough players are in, before the countdown." },
     { "server", "countdown", "10", "The start countdown, in seconds (3 or more)." },
-    { "server", "host", "spectator", "The server's own player: spectator (never spawns) or bot." },
-    { "server", "host_displayname", "", "The server's own player's name (its profile), in the lobby and the match\n"
-                                        "; (at most 15 characters). name stays the game's name in the System Link game list.\n"
-                                        "; Empty: a bot's name when that player is a bot (host=bot, or bots=4), else name." },
+    { "server", "host", "spectator", "The server's own player: spectator (never spawns) or bot (then it has one of the\n"
+                                     "; bots' names, and name stays the game's name in the System Link game list)." },
     { "server", "bots", "0", "Bot players on this machine, 0-4 (with 4 the server's own player is a bot too)." },
     { "server", "bot_limit", "16", "No more bots join once the lobby has this many players (2-16)." },
     { "server", "bot_difficulty", "auto", "The bots' skill: auto (each PC's level goes up while humans out-score the bots\n"
@@ -663,8 +661,8 @@ static void srv_name_get(const char *key, char *out, int n)
     GetPrivateProfileStringA("server", key, "", t, sizeof t, s_ini);
     name_clean(t, out, n);
 }
-/* host_displayname empty and the server's own player a bot (host=bot, or bots=4): one of the bots' built-in names
- * (h2_bot.c), so it looks like the other bots, and the bots on other PCs know it for a bot (they know those names).
+/* The server's own player a bot (host=bot, or bots=4): one of the bots' built-in names (h2_bot.c) instead of name, so
+ * it looks like the other bots, and the bots on other PCs know it for a bot (they know those names).
  * Never one this PC's bots have. Picked once a run; the one the profile already has is kept from one run to the next. */
 const char *h2_bot_builtin_name(int i);
 static int profile_name(const char *fold, char *out, int n);
@@ -711,18 +709,17 @@ static void host_bot_name(char *out, int n)
             r ^= r << 13; r ^= r >> 17; r ^= r << 5;
             if (r % (unsigned)++free_n == 0) snprintf(pick, sizeof pick, "%s", c);   /* every free one as likely */
         }
-        if (pick[0]) srv_log("names: host_displayname is empty and the server's own player is a bot: it is \"%s\"\n", pick);
+        if (pick[0]) srv_log("names: the server's own player is a bot: it is \"%s\"\n", pick);
     }
     snprintf(out, n, "%s", pick);
     ReleaseSRWLockExclusive(&lock);
 }
-/* The server's own profile's name: host_displayname when it is set, else a bot's name when that player is a bot
- * (host_bot_name), else name. A joining server's is name. The game list shows name all the same (host_name_apply). */
+/* The server's own profile's name: a bot's name when that player is a bot (host_bot_name), else name. A joining
+ * server's is name. The game list shows name all the same (host_name_apply). */
 static void srv_profile_name_get(char *out, int n)
 {
     if (GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN")) { srv_name_get("name", out, n); return; }
-    srv_name_get("host_displayname", out, n);
-    if (!out[0]) host_bot_name(out, n);
+    host_bot_name(out, n);
     if (!out[0]) srv_name_get("name", out, n);
 }
 /* NULL if it can be used, else why not. k: 0 = the server, 1-3 = a bot */
@@ -1283,8 +1280,8 @@ void h2_server_frame(void)
     web_frame();
 }
 
-/* ---- host_displayname (2026-12-28): Halo 2 lists a game under its host player's name, and the server's own player (a
- * spectator, or a bot) needs a name of its own. The name a player has in the lobby and the match is the one it entered the session with (its
+/* ---- the host bot's name (2026-12-29): Halo 2 lists a game under its host player's name, and the server's own player,
+ * when it is a bot, has a bot's name (host_bot_name). The name a player has in the lobby and the match is the one it entered the session with (its
  * "current" properties, session + 0x1138 + k * 0x13C + 0x90): the host does not take a new requested name from a
  * player already in, so writing the local player's properties (0x4DA13C) changed only the requested name, and every
  * PC (the filler, the player's game) kept showing the old one. So the server's profile has that name

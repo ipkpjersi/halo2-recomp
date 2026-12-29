@@ -1744,7 +1744,7 @@ static int s_run_deaths, s_run_falls, s_run_stucks;
 static DWORD s_run_t0, s_mem_saved_t;
 /* the bots' built-in names (a bot profile gets one when data\\bot_names.txt has none left); also how a bot tells
  * another machine's bot from a human. A dedicated server's own player, when it is a bot, gets one of them too
- * (h2_server.c, host_displayname empty); "Halo 2 Server" is the server's default name, which a joining server's own
+ * (h2_server.c, host=bot); "Halo 2 Server" is the server's default name, which a joining server's own
  * player has. */
 static const char *const s_bot_builtin[] = { "Spartan-042", "ODST Raven", "Sgt Hornet", "Plasma Kid", "Covie Hunter", "Warthog Joe",
                                              "Noble Wolf", "Lance Cpl Rook", "Blue Leader", "Shock Trooper", "Spartan-219", "Red Spartan",
