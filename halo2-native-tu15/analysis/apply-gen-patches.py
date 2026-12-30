@@ -1602,3 +1602,13 @@ else:
     if body.count("ecx = ecx | 0x80000000u;") != 1: sys.exit(f"{p.name}: patch 69: anchor not found")
     p.write_text(s[:a] + body.replace("ecx = ecx | 0x80000000u;", "ecx = ecx | 0x80080000u;   /* patch 69 */") + s[b:], encoding="utf-8")
     print(f"{p.name}: patched (patch 69)")
+
+# 70. The bot link (h2_bot.c): once the game tick (sub_0013AAC0) has its update (every player's action for the tick, on its
+#     stack), a joining server sends its players' actions to a host on the same PC, and the host puts them in its own
+#     update, before the players act on it (sub_0014FEC0). A joining PC's players then act on the host's next tick instead
+#     of 2 ticks late.
+p = find('void sub_0013AAC0(void)\n')
+patch(p, '    h2_coop_phase(0);   /* co-op debug: checkpoint */\n    SET_LO8(eax, MEM8(esp + 4));\n',
+      '    h2_coop_phase(0);   /* co-op debug: checkpoint */\n    h2_bot_link_tick(esp);   /* the bot link (hand hook, patch 70) */\n    SET_LO8(eax, MEM8(esp + 4));\n',
+      'h2_bot_link_tick(esp);   /* the bot link (hand hook, patch 70) */')
+patch(p, "#include <math.h>\n", "#include <math.h>\n\n" + 'void h2_bot_link_tick(uint32_t upd);\n', 'void h2_bot_link_tick(uint32_t upd);')

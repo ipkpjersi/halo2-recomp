@@ -358,6 +358,9 @@ static const SrvIniKey s_ini_keys[] = {
     { "server", "time", "-1", "Time limit in minutes, for entries without time= (-1: the game type's own, 0: none)." },
     { "server", "join_team", "", "With join=1 (this PC joins another server's lobby with its bots instead of hosting):\n"
                                  "; red or blue puts this PC's players on that team in team games. Empty: left alone." },
+    { "server", "bot_link", "1", "1: a joining server (join=1) and its host on the same PC pass the joining server's\n"
+                                 "; players' actions straight to the host every tick (UDP 3083 on 127.0.0.1), so they act\n"
+                                 "; on the host's next tick like its own bots instead of 2 ticks late. 0: off." },
     { "server", "peers", "", "Players' addresses over a VPN (Tailscale, ZeroTier, NetBird), which does not carry\n"
                              "; the LAN broadcast: host or host:port, comma-separated. Empty: only the LAN and\n"
                              "; players heard from." },
@@ -506,6 +509,10 @@ static void load_config(void)
     /* [server] join=1 (dev, 2026-12-08: the user's Origin bots play on the Unraid server): this PC joins the first
      * System Link game listed instead of hosting; its bots (bots=4: its own player too) play there. H2_TEST_JOIN=1 too. */
     s_join = GetPrivateProfileIntA("server", "join", 0, s_ini) || getenv("H2_TEST_JOIN");
+    {   extern volatile int g_h2_bot_joined, g_h2_bot_link;   /* h2_bot.c: the bot link */
+        g_h2_bot_joined = s_join;
+        g_h2_bot_link = GetPrivateProfileIntA("server", "bot_link", 1, s_ini) != 0;
+    }
     {   /* [server] join_team=red|blue (or 0|1): this PC's players ask for that team in the host's lobby */
         char v[16];
         GetPrivateProfileStringA("server", "join_team", "", v, sizeof v, s_ini);

@@ -667,6 +667,8 @@ static int rk_front(V3 from, V3 to, DWORD now)      /* bot's thread: 1 clear, 0 
 }
 #if BOT_PAD == 0
 void h2_bots_hidden_update(void);   /* below: bots in the background */
+volatile int g_h2_bot_joined;       /* h2_server.c: join=1, this PC's players play in another PC's game */
+volatile int g_h2_bot_link;         /* h2_server.c: [server] bot_link (the bot link, below) */
 #endif
 #if BOT_PAD == 0
 #include "h2_ckpt.inc"
@@ -12200,4 +12202,191 @@ static int bots_hidden(void)
 /* the flag the game hooks in h2_interp.c read (patch 50): set every game tick */
 extern volatile int g_h2_bots_hidden;
 void h2_bots_hidden_update(void) { g_h2_bots_hidden = bots_hidden(); }
+
+/* ---- the bot link (2026-12-29): a joining server's players act on the host without the game's delay ----
+ * Each game tick (sub_0013AAC0, patch 70) has an update with every player's action for that tick: +4 the simulate flag,
+ * +8 a mask by player index, +0xC the actions, 0x5C bytes each (+0 buttons, +4 yaw, +8 pitch, +0xC and +0x10 throttle,
+ * +0x14 trigger, +0x2C and +0x30 object ids, +0x34 the aim assist's target unit, +0x3C that unit's player). In the
+ * host's update a joining PC's player has only its facing and throttle; its shots come later as events, 2 ticks after
+ * the joining PC fired them (measured 2026-12-29), so they went where a target had been. In a 4v4 of Mythic bots the
+ * joining server's team lost 19 to 4 that way. With bot_link=1 a joining server (join=1) sends its players' whole
+ * actions to a host on the same PC every tick (UDP, 127.0.0.1) and clears trigger and buttons in its own update, so it
+ * fires nothing itself; the host puts them in its update, and fires, moves and throws for those players on its next
+ * tick, as it does for its own. Object ids are not the same on the two PCs: the aim assist's target goes by its player,
+ * the other two by tag and position. The joining PC moves its own players at once and the host a tick later, so the
+ * host shoots from where the player was a tick before it aimed (about 0.05 to 0.1 away while moving, 1 to 2 degrees,
+ * more than a head): the host aims again through the point it aimed at, measured from its target. Melee stays the
+ * game's own way: the host does not lunge for a player of another PC (its swings for a linked player hit 29 to 40%
+ * against its own bots' 43 to 64%), so the joining PC swings, and for 0.8 s from the press the host leaves that
+ * player's movement to the game, which brings the lunge over as it does without the link (otherwise the host's
+ * bots swing at where it was: on Midship the joining side won 34 to 15). Its shots still come through the link then.
+ * Actions older than 0.2 s are left alone, and the game goes on its own way. ---- */
+#define LINK_PORT 3083
+#define LINK_MAGIC 0x4B4E4C42u
+typedef struct { uint32_t player; char name[16]; uint32_t tag[2]; float pos[2][3]; uint32_t act[23]; float me[3], tg[3]; uint32_t has; } LinkEnt;
+typedef struct { uint32_t magic, n; LinkEnt e[4]; } LinkPkt;
+static SOCKET s_link = INVALID_SOCKET;
+static struct { DWORD t, melee_t; int got; LinkEnt e; } s_link_in[16];   /* by player index; t: when it came (never ahead of now) */
+static int link_open(int host)
+{
+    static int tried;
+    WSADATA wd;
+    struct sockaddr_in a;
+    u_long nb = 1;
+    if (s_link != INVALID_SOCKET) return 1;
+    if (tried) return 0;
+    tried = 1;
+    WSAStartup(MAKEWORD(2, 2), &wd);
+    if ((s_link = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) == INVALID_SOCKET) { bot_log("[BOT] link: no socket\n"); return 0; }
+    ioctlsocket(s_link, FIONBIO, &nb);
+    if (host) {
+        memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET; a.sin_port = htons(LINK_PORT); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (bind(s_link, (struct sockaddr *)&a, sizeof a)) {
+            bot_log("[BOT] link: port %d is taken (another host on this PC has it): off here\n", LINK_PORT);
+            closesocket(s_link); s_link = INVALID_SOCKET; return 0;
+        }
+    }
+    bot_log("[BOT] link: open as the %s (UDP %d on 127.0.0.1)\n", host ? "host" : "joining server", LINK_PORT);
+    return 1;
+}
+static void link_name(int idx, char *out)
+{
+    const char *n = dm_name(idx);
+    memset(out, 0, 16);
+    strncpy(out, n, 15);
+}
+static uint32_t link_obj_find(uint32_t tag, const float *pos)   /* the object with this tag nearest pos, within 1 */
+{
+    uint32_t size, hw, data, q, best = NONE_IDX;
+    float bd = 1.0f;
+    if (!tag || !pool(0x4ECBD0, &size, &hw, &data)) return NONE_IDX;
+    for (q = 0; q < hw; q++) {
+        uint32_t e = data + q * size, o = MEM16(e) ? MEM32(e + 8) : 0;
+        V3 at;
+        float d;
+        if (!o || MEM32(o) != tag) continue;
+        at = v3_at(o + 0x64);
+        d = sqrtf((at.x - pos[0]) * (at.x - pos[0]) + (at.y - pos[1]) * (at.y - pos[1]) + (at.z - pos[2]) * (at.z - pos[2]));
+        if (d < bd) { bd = d; best = ((uint32_t)MEM16(e) << 16) | q; }
+    }
+    return best;
+}
+static int link_local(uint32_t idx)   /* a player on this PC */
+{
+    uint32_t g = MEM32(0x4F54F0), u;
+    if (!g) return 0;
+    for (u = 0; u < 4; u++) if (MEM32(g + 0xC + u * 4) != NONE_IDX && (MEM32(g + 0xC + u * 4) & 0xFFFF) == idx) return 1;
+    return 0;
+}
+static void link_send(uint32_t upd, uint32_t mask)
+{
+    static int said;
+    uint32_t g = MEM32(0x4F54F0), u, k, j;
+    LinkPkt pk;
+    struct sockaddr_in to;
+    if (!g || !link_open(0)) return;
+    memset(&pk, 0, sizeof pk);
+    pk.magic = LINK_MAGIC;
+    for (u = 0; u < 4; u++) {
+        uint32_t pid = MEM32(g + 0xC + u * 4), idx, a;
+        LinkEnt *e;
+        if (pid == NONE_IDX || (idx = pid & 0xFFFF) >= 16 || !(mask & (1u << idx))) continue;
+        a = upd + 0xC + idx * 0x5C;
+        e = &pk.e[pk.n++];
+        e->player = pid;
+        link_name((int)idx, e->name);
+        for (k = 0; k < 23; k++) e->act[k] = MEM32(a + k * 4);
+        for (j = 0; j < 2; j++) {
+            uint32_t id = MEM32(a + (j ? 0x30 : 0x2C)), o = id != NONE_IDX ? object_ptr(id) : 0;
+            if (o) { V3 at = v3_at(o + 0x64); e->tag[j] = MEM32(o); e->pos[j][0] = at.x; e->pos[j][1] = at.y; e->pos[j][2] = at.z; }
+        }
+        {   /* where it and the player it aims at (+0x3C) are here, for the host to aim from where it is there */
+            uint32_t o = tm_slot_obj((int)idx), tp = e->act[0x3C / 4], to = tp != NONE_IDX ? tm_slot_obj((int)(tp & 0xFFFF)) : 0;
+            if (o && to && MEM32(o + 0x14) == NONE_IDX) {
+                V3 m = tm_obj_at(o), t = tm_obj_at(to);
+                e->me[0] = m.x; e->me[1] = m.y; e->me[2] = m.z; e->tg[0] = t.x; e->tg[1] = t.y; e->tg[2] = t.z; e->has = 1;
+            }
+        }
+        /* no shots or throws of its own (the host does them); jump (0x2) and 0x1 stay, so it moves here as it does there,
+         * and melee (0x30) stays: it swings here and the game tells the host, as without the link */
+        MEM32(a) &= 0x33u; MEMF(a + 0x14) = 0.0f; MEMF(a + 0x18) = 0.0f;
+    }
+    if (!pk.n) return;
+    memset(&to, 0, sizeof to);
+    to.sin_family = AF_INET; to.sin_port = htons(LINK_PORT); to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sendto(s_link, (const char *)&pk, (int)(8 + pk.n * sizeof(LinkEnt)), 0, (struct sockaddr *)&to, sizeof to);
+    if (!said) { said = 1; bot_log("[BOT] link: sending %u player(s)' actions to the host\n", pk.n); }
+}
+static void link_apply(uint32_t upd, uint32_t mask)
+{
+    static unsigned last_n;
+    DWORD now = GetTickCount();
+    LinkPkt pk;
+    int r;
+    unsigned n = 0;
+    uint32_t idx, k;
+    if (!link_open(1)) return;
+    while ((r = recvfrom(s_link, (char *)&pk, sizeof pk, 0, NULL, NULL)) >= 8) {
+        uint32_t i;
+        if (pk.magic != LINK_MAGIC || pk.n > 4 || (uint32_t)r < 8 + pk.n * sizeof(LinkEnt)) continue;
+        for (i = 0; i < pk.n; i++)
+            if ((idx = pk.e[i].player & 0xFFFF) < 16) {
+                s_link_in[idx].e = pk.e[i]; s_link_in[idx].t = now; s_link_in[idx].got = 1;
+                if (pk.e[i].act[0] & 0x30u) s_link_in[idx].melee_t = now | 1;     /* a melee press (0x30): see below */
+            }
+    }
+    for (idx = 0; idx < 16; idx++) {
+        uint32_t a = upd + 0xC + idx * 0x5C, rec, tp, tr;
+        const LinkEnt *e = &s_link_in[idx].e;
+        char nm[16];
+        if (!s_link_in[idx].got || now - s_link_in[idx].t > 200 || !(mask & (1u << idx)) || link_local(idx)) continue;
+        if (!(rec = dm_datum((int)idx)) || ((((uint32_t)MEM16(rec)) << 16) | idx) != e->player) continue;
+        link_name((int)idx, nm);
+        if (memcmp(nm, e->name, 16)) continue;                     /* another game's player */
+        if (s_link_in[idx].melee_t && (int)(now - s_link_in[idx].melee_t) >= -2 && now - s_link_in[idx].melee_t < 800) {
+            /* swinging there: movement and the swing are the game's, the shots (fire, trigger, facing, aim assist) ours */
+            MEM32(a) = (MEM32(a) & ~0x10040u) | (e->act[0] & 0x10040u);
+            MEM32(a + 0x04) = e->act[1]; MEM32(a + 0x08) = e->act[2]; MEM32(a + 0x14) = e->act[5]; MEM32(a + 0x18) = e->act[6];
+            MEM32(a + 0x38) = e->act[14]; MEM32(a + 0x3C) = e->act[15]; MEM32(a + 0x50) = e->act[20];
+        } else {
+            for (k = 0; k < 23; k++) MEM32(a + k * 4) = e->act[k];
+            MEM32(a) &= ~0x30u;                                    /* melee: the joining PC swings (link_send) */
+            MEM32(a + 0x2C) = e->tag[0] ? link_obj_find(e->tag[0], e->pos[0]) : NONE_IDX;
+            MEM32(a + 0x30) = e->tag[1] ? link_obj_find(e->tag[1], e->pos[1]) : NONE_IDX;
+        }
+        tp = e->act[0x3C / 4];
+        tr = tp != NONE_IDX ? dm_datum((int)(tp & 0xFFFF)) : 0;
+        MEM32(a + 0x34) = tr ? MEM32(tr + 0x2C) : NONE_IDX;         /* the target's unit here */
+        if (e->has) {   /* aim again from here: dir * r + (me there - me here) - (target there - target here) */
+            uint32_t o = tm_slot_obj((int)idx), to = tp != NONE_IDX ? tm_slot_obj((int)(tp & 0xFFFF)) : 0;
+            if (o && to && MEM32(o + 0x14) == NONE_IDX) {
+                V3 mh = tm_obj_at(o), th = tm_obj_at(to);
+                float yw = MEMF(a + 4), pt = MEMF(a + 8);
+                float dx = cosf(pt) * cosf(yw), dy = cosf(pt) * sinf(yw), dz = sinf(pt);
+                float r = (e->tg[0] - e->me[0]) * dx + (e->tg[1] - e->me[1]) * dy + (e->tg[2] - e->me[2]) * dz;
+                float ox = (e->me[0] - mh.x) - (e->tg[0] - th.x), oy = (e->me[1] - mh.y) - (e->tg[1] - th.y), oz = (e->me[2] - mh.z) - (e->tg[2] - th.z);
+                if (r > 0.3f && r < 80.0f && ox * ox + oy * oy + oz * oz < 0.25f) {   /* within 0.5: a respawn or a jump is not aimed for */
+                    float vx = dx * r + ox, vy = dy * r + oy, vz = dz * r + oz, ny = atan2f(vy, vx);
+                    if (ny < 0.0f) ny += 6.2831853f;
+                    MEMF(a + 4) = ny; MEMF(a + 8) = atan2f(vz, sqrtf(vx * vx + vy * vy));
+                }
+            }
+        }
+        n++;
+    }
+    if (n != last_n) {
+        if (n) bot_log("[BOT] link: %u joining player(s) act through the link\n", n);
+        else bot_log("[BOT] link: no actions from a joining server (the game's own way)\n");
+        last_n = n;
+    }
+}
+/* called by the game tick (patch 70) once its update is ready, before the players act on it */
+void h2_bot_link_tick(uint32_t upd)
+{
+    uint32_t gopt = MEM32(0x4F3218);
+    if (!g_h2_bot_link || !upd || !MEM8(upd + 4) || !gopt || MEM32(gopt + 8) != 2) return;   /* multiplayer ticks only */
+    if (g_h2_bot_joined) link_send(upd, MEM32(upd + 8));
+    else link_apply(upd, MEM32(upd + 8));
+}
 #endif
